@@ -1,0 +1,751 @@
+//@version=6
+indicator("BIAS BREAKOUTS", overlay=true, max_labels_count=500, max_boxes_count=500, max_lines_count=500, max_bars_back=5000, max_polylines_count=100)
+group_ribbon = "Ribbon (20)"
+ma_type = input.string('EMA', 'MA Type', ['ALMA','HMA','SMA','SWMA','VWMA','WMA','ZLEMA','EMA'], group=group_ribbon)
+ma_period = input.int(20, 'Ribbon Period', 1, group=group_ribbon)
+bullColor = input.color(color.green, "Bullish Color", group="Visuals")
+bearColor = input.color(color.red, "Bearish Color", group="Visuals")
+emaFastLen = input.int(9, "EMA 9 Length", minval=1, group="EMAs")
+emaSlowLen = input.int(200, "EMA 200 Length", minval=1, group="EMAs")
+emaFastWidth = input.int(2, "EMA 9 Width", minval=1, maxval=6, group="EMAs")
+emaSlowWidth = input.int(2, "EMA 200 Width", minval=1, maxval=6, group="EMAs")
+showTable = input.bool(true, "Show Bias Panel", group="Bias Panel")
+tablePosition = input.string("Top Right", "Panel Position", options=["Top Right","Top Left","Bottom Right","Bottom Left"], group="Bias Panel")
+showFVG = input.bool(true, "Show FVG Boxes", group="Fair Value Gaps")
+showLQ = input.bool(true, "Show LS Labels (sweep, then CHoCH)", group="Liquidity", tooltip="An LS label appears only after BOTH happen: 1) price pokes past the last swing high (HH) or swing low (LL) and closes back inside (the sweep), then 2) price breaks structure the other way (CHoCH): a close below the last swing low after a high sweep, or above the last swing high after a low sweep. The label is drawn on the CHoCH candle.")
+chochWindow = input.int(20, "CHoCH must follow the sweep within (bars)", group="Liquidity", minval=1, tooltip="If no CHoCH happens within this many bars after the sweep, that sweep is forgotten and gets no label.")
+lqLookback = input.int(5, "Swing Lookback", group="Liquidity", minval=3, tooltip="How many bars on each side make a swing high or low. The sweep is measured against that swing.")
+showSPRS = input.bool(true, "Show SP / RS Boxes", group="Supply & Support Zones")
+sprsLookback = input.int(5, "SP/RS Swing Lookback", group="Supply & Support Zones", minval=3)
+fvgLabelOffset = input.int(2, "FVG Label Offset (bars right)", minval=1, maxval=10, group="Fair Value Gaps")
+cleanMode = input.bool(false, "Clean mode: show only BUY / SELL labels", group="Clean View", tooltip="Hides the LS and X labels, the FVG and SP/RS boxes and the range boxes. The panel, EMAs, ribbon and all alerts stay.")
+showBoxes = input.bool(true, "Show range boxes (red/green %, 3D)", group="Clean View")
+color TRANSP = #ffffff00
+int HISTORYLIMIT = 5000
+showLastX = input.int (3, "Show Last", group = "Consolidation Zones", minval = 1, tooltip = "Number of most recent consolidation zones to display on the chart.")
+invalidationMethod = input.string ("Close Break", "Invalidation Method", options = ["Wick Break", "Close Break"], group = "Consolidation Zones", tooltip = "Controls how the consolidation box stops extending. Wick Break ends the zone when any wick breaks the range, while Close Break requires the candle close to break it.")
+tintOn = input.bool (true, "End tint style (one box, right end tinted by the breakout lean). Turn off for the old green/red split", group = "Consolidation Zones")
+showVD = input.bool (true, "Enable", inline = "vd", group = "Delta Volume")
+bullDeltaColors = input.color (color.teal, "", inline = "vd", group = "Delta Volume")
+bearDeltaColors = input.color (color.red, "", inline = "vd", group = "Delta Volume")
+enable3D = input.bool (true, "3D Visual", inline = "3d", group = "Delta Volume", active = showVD, tooltip = "Adds 3D-style depth shading to the delta volume block.") and showVD
+x = input.int (1, "", inline = "3d", group = "Delta Volume", minval = 1, maxval = 5, active = enable3D and showVD)
+direction = input.string ("Horizontal", "Volume Delta Display Style", options = ["Horizontal", "Vertical"], group = "Delta Volume", tooltip = "Select horizontal or vertical layout for delta volume.")
+tfs = input.timeframe ("", "Timeframe (empty = auto)", group = "Delta Volume", tooltip = "The smaller candles the delta % is counted on. Leave it empty for Auto: the script picks a smaller timeframe from the chart you are on (for example 1 minute on a 15 minute chart), so every security and timeframe gets a finer buy / sell split. Type a timeframe here to force one.")
+rangeBars = input.int (20, "Range: candles in the range", minval = 5, group = "Consolidation Zones", tooltip = "Price must stay inside one range for this many candles before the whole range is boxed in.")
+rangeATR = input.float (4.0, "Range: max height (x ATR)", minval = 1, step = 0.5, group = "Consolidation Zones", tooltip = "The range may be at most this many ATRs tall. The ATR scales with the security and the timeframe, so the same setting works everywhere. Raise it to box taller ranges, lower it for tighter ones.")
+ema9 = ta.ema(close, emaFastLen)
+ema200 = ta.ema(close, emaSlowLen)
+atrVal = ta.atr(14)
+col9 = close > ema9 ? bullColor : bearColor
+col200 = close > ema200 ? bullColor : bearColor
+plot(ema9, "EMA 9", color=col9, linewidth=emaFastWidth)
+plot(ema200, "EMA 200", color=col200, linewidth=emaSlowWidth)
+f_ma_v(src) =>
+    switch ma_type
+        'ALMA' => ta.alma(src, ma_period, 0.85, 6)
+        'HMA' => ta.hma(src, ma_period)
+        'SMA' => ta.sma(src, ma_period)
+        'SWMA' => ta.swma(src)
+        'VWMA' => ta.vwma(src, ma_period)
+        'WMA' => ta.wma(src, ma_period)
+        'ZLEMA' => ta.ema(src + src - src[math.floor((ma_period - 1) / 2)], ma_period)
+        => ta.ema(src, ma_period)
+f_haRib() =>
+    _haC = (open + high + low + close) / 4
+    var float _haO = na
+    _haO := na(_haO[1]) ? (open + close) / 2 : (_haO[1] + _haC[1]) / 2
+    [f_ma_v(_haO), f_ma_v(_haC)]
+f_signals() =>
+    _e200 = ta.ema(close, emaSlowLen)
+    _touch200 = not na(_e200) and low <= _e200 and high >= _e200
+    _b200 = na(_e200) ? 0 : (close > _e200 ? 1 : -1) * (_touch200 ? 2 : 1)
+    [_ribO, _ribC] = f_haRib()
+    _brib = na(_ribC) or na(_ribO) ? 0 : _ribC > _ribO ? 1 : -1
+    _dir = close > open ? 1 : close < open ? -1 : 0
+    [_brib, _b200, _dir]
+f_cons() =>
+    _atr = ta.atr(14)
+    _hi = ta.highest(high, rangeBars)
+    _lo = ta.lowest(low, rangeBars)
+    var float _top = na
+    var float _bot = na
+    var bool _act = false
+    var int _start = na
+    var int _brk = na
+    _ok = bar_index >= rangeBars and (_hi - _lo) <= rangeATR * _atr
+    _fresh = na(_brk) or bar_index - rangeBars + 1 > _brk
+    if _ok and _fresh and not _act
+        _top := _hi
+        _bot := _lo
+        _act := true
+        _start := bar_index
+    else if _act and ((invalidationMethod == "Wick Break" ? high : close) > _top or (invalidationMethod == "Wick Break" ? low : close) < _bot)
+        _act := false
+        _brk := bar_index
+    _act ? bar_index - _start : -1
+[ma_ha_o, ma_ha_c] = f_haRib()
+p_o = plot(ma_ha_o, display=display.none)
+p_c = plot(ma_ha_c, color=ma_ha_c > ma_ha_o ? bullColor : bearColor, linewidth=2)
+fill(p_o, p_c, color.new(ma_ha_c > ma_ha_o ? bullColor : bearColor, 50))
+bayLen = input.int(60, "Bayesian: MA length", minval=12, group="Bayesian Trend")
+bayGap = input.int(20, "Bayesian: gap between fast and slow MA", minval=1, group="Bayesian Trend")
+bayGapSig = input.int(10, "Bayesian: gap signals", minval=10, group="Bayesian Trend")
+bayCandles = input.bool(false, "Bayesian candle colours (same gradient as the ChartPrime indicator)", group="Bayesian Trend")
+f_bsig(float src, int gap) =>
+    ta.ema(hlc3 >= src[gap] ? 1.0 : hlc3 >= src[gap - 1] ? 0.9 : hlc3 >= src[gap - 2] ? 0.8 : hlc3 >= src[gap - 3] ? 0.7 : hlc3 >= src[gap - 4] ? 0.6 : hlc3 >= src[gap - 5] ? 0.5 : hlc3 >= src[gap - 6] ? 0.4 : hlc3 >= src[gap - 7] ? 0.3 : hlc3 >= src[gap - 8] ? 0.2 : hlc3 >= src[gap - 9] ? 0.1 : 0.0, 4)
+f_bayes() =>
+    _s = hlc3
+    _fl = bayLen - bayGap
+    _ema = ta.ema(_s, bayLen)
+    _sma = ta.sma(_s, bayLen)
+    _dema = ta.ema(2 * ta.ema(_s, bayLen) - ta.ema(ta.ema(_s, bayLen), bayLen), bayLen)
+    _vw = ta.vwma(_s, bayLen)
+    _vwma = _vw
+    _emaF = ta.ema(_s, _fl)
+    _smaF = ta.sma(_s, _fl)
+    _demaF = ta.ema(2 * _emaF - ta.ema(_emaF, _fl), _fl)
+    _vwF = ta.vwma(_s, _fl)
+    _vwmaF = _vwF
+    _pu = (f_bsig(_ema, bayGapSig) + f_bsig(_sma, bayGapSig) + f_bsig(_dema, bayGapSig) + f_bsig(_vwma, bayGapSig)) / 4
+    _lu = (f_bsig(_emaF, bayGapSig) + f_bsig(_smaF, bayGapSig) + f_bsig(_demaF, bayGapSig) + f_bsig(_vwmaF, bayGapSig)) / 4
+    _post = _pu * _lu / (_pu * _lu + (1 - _pu) * (1 - _lu))
+    _p = na(_post) ? 0.0 : _post
+    _xu = _p[1] > 0.5 and _p[2] <= 0.5
+    _xd = _p[1] < 0.5 and _p[2] >= 0.5
+    var int _st = 0
+    if _xu
+        _st := 1
+    else if _xd
+        _st := -1
+    [_p, _st]
+[bayP, bayS] = f_bayes()
+bayUp = ta.crossover(bayP, 0.5)
+bayDn = ta.crossunder(bayP, 0.5)
+bayCol = bayP < 0.48 ? color.from_gradient(bayP, 0, 0.48, #c51212, color.new(chart.bg_color, 20)) : bayP > 0.52 ? color.from_gradient(bayP, 0.52, 1, color.new(chart.bg_color, 20), #0fac16) : chart.bg_color
+bayDraw = bayCandles ? bayCol : na
+plotcandle(open, high, low, close, "Bayesian candles", color = bayDraw, bordercolor = bayDraw, wickcolor = bayDraw)
+barcolor(bayDraw)
+[r_2, s200_2, d2] = request.security(syminfo.tickerid, "2", f_signals(), barmerge.gaps_off, barmerge.lookahead_off)
+c2 = request.security(syminfo.tickerid, "2", f_cons(), barmerge.gaps_off, barmerge.lookahead_off)
+[r_5, s200_5, d5] = request.security(syminfo.tickerid, "5", f_signals(), barmerge.gaps_off, barmerge.lookahead_off)
+c5 = request.security(syminfo.tickerid, "5", f_cons(), barmerge.gaps_off, barmerge.lookahead_off)
+[r_15, s200_15, d15] = request.security(syminfo.tickerid, "15", f_signals(), barmerge.gaps_off, barmerge.lookahead_off)
+c15 = request.security(syminfo.tickerid, "15", f_cons(), barmerge.gaps_off, barmerge.lookahead_off)
+[r_60, s200_60, d60] = request.security(syminfo.tickerid, "60", f_signals(), barmerge.gaps_off, barmerge.lookahead_off)
+c60 = request.security(syminfo.tickerid, "60", f_cons(), barmerge.gaps_off, barmerge.lookahead_off)
+[r_240, s200_240, d240] = request.security(syminfo.tickerid, "240", f_signals(), barmerge.gaps_off, barmerge.lookahead_off)
+c240 = request.security(syminfo.tickerid, "240", f_cons(), barmerge.gaps_off, barmerge.lookahead_off)
+var box bFvg = na
+var label lFvg = na
+if showFVG and low > high[2] and close[1] > open[1]
+    box.delete(bFvg)
+    label.delete(lFvg)
+    bFvg := box.new(bar_index[2], low, bar_index, high[2], bgcolor=cleanMode ? na : color.new(bullColor, 80), border_color=cleanMode ? na : color.new(bullColor, 40), extend=extend.right)
+    lFvg := label.new(bar_index + fvgLabelOffset, (low + high[2]) / 2, cleanMode ? "" : "FVG", style=label.style_label_left, size=size.normal, textcolor=bullColor, color=color.new(color.white, 100))
+if not na(bFvg) and close < box.get_bottom(bFvg)
+    box.delete(bFvg)
+    label.delete(lFvg)
+    bFvg := na
+    lFvg := na
+var box rFvg = na
+var label rFvgL = na
+if showFVG and high < low[2] and close[1] < open[1]
+    box.delete(rFvg)
+    label.delete(rFvgL)
+    rFvg := box.new(bar_index[2], low[2], bar_index, high, bgcolor=cleanMode ? na : color.new(bearColor, 80), border_color=cleanMode ? na : color.new(bearColor, 40), extend=extend.right)
+    rFvgL := label.new(bar_index + fvgLabelOffset, (low[2] + high) / 2, cleanMode ? "" : "FVG", style=label.style_label_left, size=size.normal, textcolor=bearColor, color=color.new(color.white, 100))
+if not na(rFvg) and close > box.get_top(rFvg)
+    box.delete(rFvg)
+    label.delete(rFvgL)
+    rFvg := na
+    rFvgL := na
+var box rsB = na
+var label rsL = na
+_sprsPH = ta.pivothigh(high, sprsLookback, sprsLookback)
+if showSPRS and not na(_sprsPH)
+    box.delete(rsB)
+    label.delete(rsL)
+    rsB := box.new(bar_index[sprsLookback], high[sprsLookback], bar_index, math.max(open[sprsLookback], close[sprsLookback]), bgcolor=cleanMode ? na : color.new(color.gray, 80), border_color=cleanMode ? na : color.gray, border_style=line.style_dashed, extend=extend.right)
+    rsL := label.new(bar_index, high[sprsLookback], cleanMode ? "" : "RS", style=label.style_label_left, size=size.normal, textcolor=color.red, color=color.new(color.white, 100))
+if not na(rsB) and close > box.get_top(rsB)
+    box.delete(rsB)
+    label.delete(rsL)
+    rsB := na
+    rsL := na
+var box spB = na
+var label spL = na
+_sprsPL = ta.pivotlow(low, sprsLookback, sprsLookback)
+if showSPRS and not na(_sprsPL)
+    box.delete(spB)
+    label.delete(spL)
+    spB := box.new(bar_index[sprsLookback], math.min(open[sprsLookback], close[sprsLookback]), bar_index, low[sprsLookback], bgcolor=cleanMode ? na : color.new(color.gray, 80), border_color=cleanMode ? na : color.gray, border_style=line.style_dashed, extend=extend.right)
+    spL := label.new(bar_index, low[sprsLookback], cleanMode ? "" : "SP", style=label.style_label_left, size=size.normal, textcolor=color.green, color=color.new(color.white, 100))
+if not na(spB) and close < box.get_bottom(spB)
+    box.delete(spB)
+    label.delete(spL)
+    spB := na
+    spL := na
+rib20 = f_ma_v(close)
+emaApart = math.abs(ema9 - rib20) >= 0.25 * atrVal
+
+string upTxt = ""
+string dnTxt = ""
+color upCol = na
+color dnCol = na
+pH = ta.pivothigh(high, lqLookback, lqLookback)
+pL = ta.pivotlow(low, lqLookback, lqLookback)
+var float swH = na
+var float swL = na
+var float chH = na
+var float chL = na
+var float bearLvl = na
+var float bearTop = na
+var int bearBar = na
+var float bullLvl = na
+var float bullBot = na
+var int bullBar = na
+var bool bearOff = false
+var bool bullOff = false
+var bool bearColSeen = false
+var bool bearFvgSeen = false
+var bool bullColSeen = false
+var bool bullFvgSeen = false
+colBull = ma_ha_c > ma_ha_o and close > ema9
+colBear = ma_ha_c < ma_ha_o and close < ema9
+bullFvgNow = low > high[2] and close[1] > open[1]
+bearFvgNow = high < low[2] and close[1] < open[1]
+if not na(pH)
+    swH := pH
+    chH := pH
+if not na(pL)
+    swL := pL
+    chL := pL
+sweepHigh = not na(swH) and high > swH and close < swH
+sweepLow = not na(swL) and low < swL and close > swL
+if sweepHigh or (not na(swH) and close > swH)
+    swH := na
+if sweepLow or (not na(swL) and close < swL)
+    swL := na
+if sweepHigh and not na(chL)
+    bearLvl := chL
+    bearTop := high
+    bearBar := bar_index
+    bearOff := not colBear
+    bearColSeen := false
+    bearFvgSeen := false
+if sweepLow and not na(chH)
+    bullLvl := chH
+    bullBot := low
+    bullBar := bar_index
+    bullOff := not colBull
+    bullColSeen := false
+    bullFvgSeen := false
+if not na(bearLvl) and bar_index > bearBar
+    if bearOff and colBear
+        bearColSeen := true
+    if bearFvgNow
+        bearFvgSeen := true
+if not na(bullLvl) and bar_index > bullBar
+    if bullOff and colBull
+        bullColSeen := true
+    if bullFvgNow
+        bullFvgSeen := true
+chochDown = not na(bearLvl) and bar_index > bearBar and bearColSeen and bearFvgSeen and close < bearLvl
+chochUp = not na(bullLvl) and bar_index > bullBar and bullColSeen and bullFvgSeen and close > bullLvl
+if chochDown or (not na(bearLvl) and (close > bearTop or bar_index - bearBar > chochWindow))
+    bearLvl := na
+if chochUp or (not na(bullLvl) and (close < bullBot or bar_index - bullBar > chochWindow))
+    bullLvl := na
+// ===== TDI (rebuilt here, because a script cannot read another indicator's lines) =====
+tdiRsiLen = input.int(13, "TDI: RSI length", minval=2, group="TDI")
+tdiPriceLen = input.int(2, "TDI: green line length", minval=1, group="TDI")
+tdiSigLen = input.int(7, "TDI: red line length", minval=1, group="TDI")
+tdiBaseLen = input.int(34, "TDI: gold line length", minval=2, group="TDI")
+revStretch = input.float(1.5, "Reversal: how far from the 9 EMA counts as stretched (x ATR)", minval=0.2, step=0.1, group="Reversal Dots", tooltip="The lowest low (or highest high) must be at least this far from the 9 EMA before a reversal can fire. Lower = more dots, higher = only big stretches.")
+dotsOn = input.bool(true, "Show reversal dots (red = sell from the top, green = buy from the bottom)", group="Reversal Dots")
+dotUpCol = input.color(#00ff55, "Dot color: buy from the bottom", group="Reversal Dots")
+dotDnCol = input.color(#ff2d2d, "Dot color: sell from the top", group="Reversal Dots")
+dotSizeIn = input.string("large", "Dot size (large = about the size of the panel triangles)", options=["tiny", "small", "normal", "large", "huge"], group="Reversal Dots")
+dotSize = dotSizeIn == "tiny" ? size.tiny : dotSizeIn == "small" ? size.small : dotSizeIn == "large" ? size.large : dotSizeIn == "huge" ? size.huge : size.normal
+tdiRsi = ta.rsi(close, tdiRsiLen)
+tdiGreen = ta.sma(tdiRsi, tdiPriceLen)
+tdiRed = ta.sma(tdiRsi, tdiSigLen)
+tdiGold = ta.sma(tdiRsi, tdiBaseLen)
+// ===== REVERSAL DOTS (stretched away from the 9 EMA, then the first candle that turns back) =====
+// Price runs away from the 9 EMA. The lowest low (or highest high) of that run is remembered. The first candle that turns
+// back toward the 9 EMA fires the reversal, and the dot is drawn ON that lowest low / highest high (green = buy from the bottom,
+// red = sell from the top). Only runs that got at least "stretched" ATRs away from the 9 count. One dot per run.
+// A script cannot know a low is the lowest until price turns, so the dot appears (and the alert fires) when the turning candle CLOSES.
+// It only fires on a closed candle, so a dot never appears and then disappears (no repainting), and the panel column follows the same rule.
+f_rev() =>
+    _e = ta.ema(close, emaFastLen)
+    _a = ta.atr(14)
+    var float _lo = na
+    var int _loBar = 0
+    var float _hi = na
+    var int _hiBar = 0
+    var bool _usedLo = false
+    var bool _usedHi = false
+    var int _last = 0
+    if close < _e and (na(_lo) or low < _lo)
+        _lo := low
+        _loBar := bar_index
+    if close > _e and (na(_hi) or high > _hi)
+        _hi := high
+        _hiBar := bar_index
+    _fUp = not _usedLo and not na(_lo) and _lo <= _e - revStretch * _a and close > open and close > nz(close[1]) and barstate.isconfirmed
+    _fDn = not _usedHi and not na(_hi) and _hi >= _e + revStretch * _a and close < open and close < nz(close[1]) and barstate.isconfirmed
+    _oLo = _lo
+    _oLoBar = _loBar
+    _oHi = _hi
+    _oHiBar = _hiBar
+    if _fUp
+        _usedLo := true
+        _last := 1
+    if _fDn
+        _usedHi := true
+        _last := -1
+    if close >= _e
+        _lo := na
+        _usedLo := false
+    if close <= _e
+        _hi := na
+        _usedHi := false
+    [_fUp, _fDn, _oLoBar, _oLo, _oHiBar, _oHi, _last]
+f_revS() =>
+    [_f1, _f2, _f3, _f4, _f5, _f6, _l] = f_rev()
+    _l
+[dotGrn, dotRed, dotLoBar, dotLo, dotHiBar, dotHi, dotLast] = f_rev()
+rv2 = request.security(syminfo.tickerid, "2", f_revS(), lookahead = barmerge.lookahead_off)
+rv5 = request.security(syminfo.tickerid, "5", f_revS(), lookahead = barmerge.lookahead_off)
+rv15 = request.security(syminfo.tickerid, "15", f_revS(), lookahead = barmerge.lookahead_off)
+rv60 = request.security(syminfo.tickerid, "60", f_revS(), lookahead = barmerge.lookahead_off)
+rv240 = request.security(syminfo.tickerid, "240", f_revS(), lookahead = barmerge.lookahead_off)
+// ===== BUY / SELL (the ONLY buy / sell signal) =====
+// TDI ribbon color change + a candle that sweeps the 9 and the 20.
+// BUY  = the TDI ribbon turns GREEN (green line crosses above red) while it is BELOW the gold line, and the candle crosses through the 9 and the 20 and closes above both.
+// A candle "sweeps" the 9 and the 20 when its wick reaches both lines. It counts when it closes past both, or when it spans both and closes on the right side of the lower / upper line.
+// SELL = the TDI ribbon turns RED (green line crosses below red) while it is ABOVE the gold line, and the candle crosses through the 9 and the 20 and closes below both.
+bsWin = input.int(4, "BUY / SELL (chart labels AND alerts): max candles between the TDI ribbon change and the candle through the 9/20", minval=0, maxval=5, group="BUY / SELL", tooltip="This one setting drives BOTH the BUY / SELL labels on the chart and the BUY / SELL alerts, so they always match. 0 = the TDI ribbon change and the candle through the 9 and the 20 are on the same candle. 4 = the ribbon turned green (or red) up to 4 candles before that candle.")
+tdiFlipUp = ta.crossover(tdiGreen, tdiRed) and tdiGreen < tdiGold and tdiRed < tdiGold
+tdiFlipDn = ta.crossunder(tdiGreen, tdiRed) and tdiGreen > tdiGold and tdiRed > tdiGold
+bsBandHi = math.max(ema9, rib20)
+bsBandLo = math.min(ema9, rib20)
+bsSweep = low <= bsBandLo and high >= bsBandHi
+bsCrossUp = (close > bsBandHi and low <= bsBandHi) or (bsSweep and close >= bsBandLo)
+bsCrossDn = (close < bsBandLo and high >= bsBandLo) or (bsSweep and close <= bsBandHi)
+bsUpAge = nz(ta.barssince(tdiFlipUp), 999)
+bsDnAge = nz(ta.barssince(tdiFlipDn), 999)
+var bool bsUpArmed = false
+var bool bsDnArmed = false
+if tdiFlipUp
+    bsUpArmed := true
+if tdiFlipDn
+    bsDnArmed := true
+stBuy = bsUpArmed and bsUpAge <= bsWin and bsCrossUp
+stSell = bsDnArmed and bsDnAge <= bsWin and bsCrossDn
+if stBuy
+    bsUpArmed := false
+if stSell
+    bsDnArmed := false
+if bsUpAge > bsWin
+    bsUpArmed := false
+if bsDnAge > bsWin
+    bsDnArmed := false
+if stSell
+    dnTxt += (dnTxt == "" ? "" : "\n") + "SELL"
+    dnCol := na(dnCol) ? bearColor : dnCol
+if stBuy
+    upTxt += (upTxt == "" ? "" : "\n") + "BUY"
+    upCol := na(upCol) ? bullColor : upCol
+enable3D := enable3D and not na(volume)
+showVD := showVD and not na(volume)
+float atr50 = ta.atr(50)
+var float dayatr = na
+dayatr := dayofweek != dayofweek[1] ? atr50 : dayatr
+bool green = close > open or close > close[1]
+bool red = close < open or close < close[1]
+bool neut = not green and not red
+var int consBoxStart = 0
+var bullBoxBullVol = array.new_float(0)
+var bullBoxBearVol = array.new_float(0)
+bool isVert = direction == "Vertical"
+bool isHorz = not isVert
+chartSec = timeframe.in_seconds()
+autoTF = chartSec <= 60 ? "" : chartSec <= 900 ? "1" : chartSec <= 1800 ? "2" : chartSec <= 3600 ? "5" : chartSec <= 14400 ? "15" : chartSec <= 86400 ? "60" : "D"
+ltf = tfs == "" ? autoTF : tfs
+int lowerTFLimit = math.floor(1E5 / (chartSec / timeframe.in_seconds(ltf)))
+type polyParams
+    array<chart.point> points
+    color line_color = na
+    color fill_color = na
+type poly3d
+    polyParams polyDeltaUp = na
+    polyParams polyDeltaDn = na
+    polyParams upSide = na
+    polyParams dnSide = na
+    polyParams upDepth = na
+    polyParams upLeftDepth = na
+    int left = na
+type boxParams
+    int left = na
+    float top = na
+    int right = na
+    float bottom = na
+    color bgcolor = na
+    bool active = true
+    bool shown = true
+    bool isRange = false
+type volBoxes
+    boxParams bullBoxBullVolBox
+    boxParams bullBoxBearVolBox
+var volBoxesArr = array.new<volBoxes> (0)
+var allConsBox = array.new<box> (0)
+var allPolylines = array.new<polyline> (0)
+poly3d = poly3d.new()
+var poly3dArr = array.new<poly3d>()
+var leanArr = array.new<int>()
+var preconsBox = boxParams.new(na, na, na, na)
+var consBox = boxParams.new(na, na, na, na)
+var consBoxArr = array.new<boxParams>(0)
+var int lastRngBrk = na
+var int upBreaks = 0
+var int dnBreaks = 0
+f_zs(zb, mid) => na(zb) ? 0 : ((box.get_top(zb) + box.get_bottom(zb)) / 2 > mid ? -1 : 1)
+c9 = close > ema9 ? 1 : -1
+c20 = ma_ha_c > ma_ha_o ? 1 : -1
+b9 = nz(ta.barssince(c9 != c9[1]), 999)
+b20 = nz(ta.barssince(c20 != c20[1]), 999)
+mixDir = b9 <= b20 ? c9 : c20
+f_emaLean() =>
+    _dir = c9 == c20 ? c9 : mixDir
+    _d = c9 == c20 ? (emaApart ? 40 : 32) : (emaApart ? 10 : 3)
+    50 + _dir * _d
+f_upPct(bt, tp) =>
+    _mid = (bt + tp) / 2
+    _tr = (math.sign(nz(r_2)) + math.sign(nz(s200_2)) + math.sign(nz(r_5)) + math.sign(nz(s200_5)) + math.sign(nz(r_15)) + math.sign(nz(s200_15)) + math.sign(nz(r_60)) + math.sign(nz(s200_60)) + math.sign(nz(r_240)) + math.sign(nz(s200_240))) / 10.0
+    _lvS = f_zs(rsB, _mid) + f_zs(spB, _mid) + f_zs(bFvg, _mid) + f_zs(rFvg, _mid) + (ema200 > _mid ? -1 : 1)
+    _lvN = (na(rsB) ? 0 : 1) + (na(spB) ? 0 : 1) + (na(bFvg) ? 0 : 1) + (na(rFvg) ? 0 : 1) + 1
+    _sc = 0.6 * _tr + 0.4 * (_lvS / _lvN)
+    _pS = 50 + 35 * _sc
+    _n = upBreaks + dnBreaks
+    _pH = (upBreaks + 1.0) / (_n + 2.0) * 100
+    _w = _n / (_n + 10.0)
+    math.max(5, math.min(95, math.round((1 - _w) * _pS + _w * _pH)))
+upAndDownVolume(is_green, is_red, is_neut) =>
+    bullVol = 0.0
+    bearVol = 0.0
+    switch
+        is_green => bullVol += volume
+        is_red => bearVol -= volume
+    if is_neut
+        bullVol += volume / 2
+        bearVol -= volume / 2
+    [bullVol, bearVol, volume]
+vR(boxBottom, boxTop, theHigh, theLow) =>
+    boxHeight = (boxTop - boxBottom)
+    r = (theHigh >= boxTop and theLow <= boxBottom) ?
+         boxHeight / (theHigh - theLow) :
+         theLow > boxBottom and theLow < boxTop ?
+         (boxTop - theLow) / (theHigh - theLow) :
+         (theHigh > boxBottom and theHigh < boxTop) ?
+         (theHigh - boxBottom) / (theHigh - theLow) :
+     0.00
+    math.min(1, r)
+getSum(_hLTF, _lLTF, _bullVol, _bearVol, _box) =>
+    bullVolSum = 0.
+    bearVolSum = 0.
+    if _hLTF.size() > 0
+        for k = 0 to _hLTF.size() - 1
+            if not na(_box)
+                vR = vR(_box.bottom, _box.top, _hLTF.get(k), _lLTF.get(k))
+                bullVolSum += _bullVol.get(k) * vR
+                bearVolSum += _bearVol.get(k) * vR
+    [bullVolSum, bearVolSum]
+f_poly(p) => polyline.new(p.points, line_color = p.line_color, fill_color = p.fill_color)
+method sideBox(array<chart.point> chartpoint, bi, _btm, _top, _depth, _width) =>
+    chartpoint.unshift(chart.point.from_index(bi, _btm))
+    chartpoint.unshift(chart.point.from_index(bi + _width, _btm + _depth))
+    chartpoint.unshift(chart.point.from_index(bi + _width, _top + _depth))
+    chartpoint.unshift(chart.point.from_index(bi, _top))
+    chartpoint.unshift(chart.point.from_index(bi, _btm))
+manageProgress(boxParams consBox, _hLTF, _lLTF, _bullVol, _bearVol, bi) =>
+    boxBtm = consBox.bottom
+    boxTop = consBox.top
+    boxLeft = consBox.left
+    boxRight = consBox.right
+    boxHeight = boxTop - boxBtm
+    [bullSum, bearSum] = getSum(_hLTF, _lLTF, _bullVol, _bearVol, consBox)
+    bullBoxBullVol.unshift(bullSum + bullBoxBullVol.get(0))
+    bullBoxBearVol.unshift(bearSum + bullBoxBearVol.get(0))
+    bullBoxBullVolSum = bullBoxBullVol.get(0)
+    bullBoxBearVolSum = bullBoxBearVol.get(0)
+    totalVol = bullBoxBullVolSum + math.abs(bullBoxBearVolSum)
+    bullPCT = math.round(math.abs(bullBoxBullVolSum) / totalVol * 100)
+    bearPCT = 100 - bullPCT
+    upPct = f_upPct(boxBtm, boxTop)
+    if leanArr.size() > 0 and not ((invalidationMethod == "Wick Break" ? high : close) > boxTop or (invalidationMethod == "Wick Break" ? low : close) < boxBtm)
+        leanArr.set(0, f_emaLean())
+    volBoxes_ = volBoxesArr.get(0)
+    bullBoxBullVolBox = volBoxes_.bullBoxBullVolBox
+    bullBoxBearVolBox = volBoxes_.bullBoxBearVolBox
+    if not na(totalVol)
+        if isVert
+            _right = boxLeft + int((boxRight - boxLeft) * upPct / 100.0)
+            bullBoxBullVolBox.right := _right
+            bullBoxBearVolBox.left := _right
+            bullBoxBearVolBox.right := bi
+            bullBoxBullVolBox.top := boxTop
+            bullBoxBullVolBox.bottom := boxBtm
+            bullBoxBearVolBox.top := boxTop
+            bullBoxBearVolBox.bottom := boxBtm
+        else
+            bullBoxBearVolBox.top := boxTop
+            bullBoxBullVolBox.bottom := boxBtm
+            bullBoxBearVolBox.right := bi
+            bullBoxBullVolBox.right := bi
+    upBox = array.new<chart.point>()
+    dnBox = array.new<chart.point>()
+    float theSum = 0
+    float theSumBear = 0
+    float theSumBull = 0
+    upv = 0.
+    drawAllow = true
+    if bullBoxBullVol.size() > 0
+        for i = bullBoxBullVol.size() - 1 to 0
+            theSumBear := math.abs(bullBoxBearVol.get(i))
+            theSumBull := bullBoxBullVol.get(i)
+            theSum := theSumBear + theSumBull
+            upv := boxTop - (boxHeight) * (theSumBear / theSum)
+            if not na(upv)
+                upBox.push(chart.point.from_index(bi - i, upv ))
+                dnBox.push(chart.point.from_index(bi - i, upv ))
+            else
+                drawAllow := false
+    if drawAllow and isHorz
+        upBox.push(chart.point.from_index(bi, boxTop))
+        upBox.push(chart.point.from_index(boxLeft, boxTop))
+        dnBox.push(chart.point.from_index(bi, boxBtm))
+        dnBox.push(chart.point.from_index(boxLeft, boxBtm))
+    poly3d_ = poly3dArr.get(0)
+    showVDF = showVD and consBox.left > last_bar_index - lowerTFLimit
+    poly3d_.left := bi - (bullBoxBullVol.size() - 1)
+    poly3d_.polyDeltaUp := showVDF ? polyParams.new(upBox, isHorz ? color.new(bearDeltaColors, 90) : color.new(chart.fg_color, 50), color.new(bearDeltaColors, isHorz ? 50 : 100)) : polyParams.new()
+    poly3d_.polyDeltaDn := showVDF ? polyParams.new(dnBox, isHorz ? color.new(bullDeltaColors, 90) : TRANSP, color.new(bullDeltaColors, isHorz ? 50 : 100)) : polyParams.new()
+    if enable3D
+        upSideBox = array.new<chart.point>()
+        dnSideBox = array.new<chart.point>()
+        upDepthBox = array.new<chart.point>()
+        upLeftDepthBox = array.new<chart.point>()
+        _depth = dayatr * (0.1 * x)
+        _width = x
+        _btm = isHorz ? boxBtm + boxHeight * bullPCT / 100 : boxBtm
+        _top = boxTop
+        upSideBox.sideBox(bi, _btm, _top, _depth, _width)
+        poly3d_.upSide := polyParams.new(upSideBox, isHorz ? color.new(chart.fg_color, 90) : TRANSP, color.new(bearDeltaColors, 70))
+        if isHorz
+            _btm := boxBtm
+            _top := boxBtm + boxHeight * bullPCT / 100
+            dnSideBox.sideBox(bi, _btm, _top, _depth, _width)
+            poly3d_.dnSide := polyParams.new(dnSideBox, color.new(chart.fg_color, 90), color.new(bullDeltaColors, 70))
+        _left = isHorz ? bi - bullBoxBullVol.size() + _width + 1 : bi - (bearPCT / 100 * (bi - boxLeft)) + _width
+        upDepthBox.unshift(chart.point.from_index(bi + _width, boxTop + _depth ))
+        upDepthBox.unshift(chart.point.from_index(_left, boxTop + _depth ))
+        upDepthBox.unshift(chart.point.from_index(_left - _width, boxTop ))
+        upDepthBox.unshift(chart.point.from_index(bi, boxTop ))
+        upDepthBox.unshift(chart.point.from_index(bi + _width, boxTop + _depth ))
+        poly3d_.upDepth := polyParams.new(upDepthBox, color.new(chart.fg_color, 90), color.new(bearDeltaColors, 70))
+        if isVert
+            _left := bi - bullBoxBullVol.size() + _width + 1
+            _right = bi - (bearPCT / 100 * (bi - consBox.left)) + _width
+            upLeftDepthBox.unshift(chart.point.from_index(_right - _width, boxTop ))
+            upLeftDepthBox.unshift(chart.point.from_index(_right, boxTop + _depth ))
+            upLeftDepthBox.unshift(chart.point.from_index(_left, boxTop + _depth ))
+            upLeftDepthBox.unshift(chart.point.from_index(_left - _width, boxTop ))
+            upLeftDepthBox.unshift(chart.point.from_index(_right - _width, boxTop ))
+            poly3d_.upLeftDepth := polyParams.new(upLeftDepthBox, color.new(chart.fg_color, 90), color.new(bullDeltaColors, 70))
+    poly3d_
+[temp1, temp2, temp3] = upAndDownVolume(green, red, neut)
+[bullVol, bearVol, hLTF, lLTF] = request.security_lower_tf(syminfo.tickerid, ltf, [temp1, temp2, high, low])
+rngHi = ta.highest(high, rangeBars)
+rngLo = ta.lowest(low, rangeBars)
+rngOk = bar_index >= rangeBars and (rngHi - rngLo) <= rangeATR * atrVal and bar_index > last_bar_index - HISTORYLIMIT
+rngFresh = na(lastRngBrk) or bar_index - rangeBars + 1 > lastRngBrk
+if rngOk and rngFresh and not (consBox.active and consBox.isRange)
+    preconsBox := boxParams.new(bar_index - rangeBars + 1, rngHi, bar_index, rngLo, isRange = true)
+bool boxFormed = false
+if not na(preconsBox.top) and (na(consBox.top) or consBox.top != preconsBox.top)
+    consBox := boxParams.new(preconsBox.left, preconsBox.top, bar_index, preconsBox.bottom, active = true, shown = true, isRange = preconsBox.isRange)
+    consBoxArr .unshift(consBox)
+    boxFormed := true
+    consBoxStart := bar_index
+    n = bar_index - preconsBox.left
+    float bullVolSum = 0
+    float bearVolSum = 0
+    bullBoxBullVol .clear()
+    bullBoxBearVol .clear()
+    for i = n to 0
+        [bullSum, bearSum] = getSum(hLTF[i], lLTF[i], bullVol[i], bearVol[i], preconsBox)
+        bullVolSum += bullSum
+        bearVolSum += bearSum
+        bullBoxBullVol .unshift(bullVolSum)
+        bullBoxBearVol .unshift(bearVolSum)
+    bullBoxBullVolSum = bullBoxBullVol.get(0)
+    bullBoxBearVolSum = bullBoxBearVol.get(0)
+    totalVol = bullBoxBullVolSum + math.abs(bullBoxBearVolSum)
+    upP = f_upPct(preconsBox.bottom, preconsBox.top)
+    _right = totalVol > 0 ? preconsBox.left + int((preconsBox.right - preconsBox.left) * upP / 100.0) : na
+    bullBoxBullVolBox = boxParams.new()
+    bullBoxBearVolBox = boxParams.new()
+    if showVD and not na(_right) and bar_index > last_bar_index - lowerTFLimit
+        mid = (preconsBox.top + preconsBox.bottom) / 2
+        if isVert
+            bullBoxBullVolBox := boxParams.new(preconsBox.left, preconsBox.top, _right, preconsBox.bottom, bgcolor = color.new(bullDeltaColors, 50))
+            bullBoxBearVolBox := boxParams.new(_right, preconsBox.top, preconsBox.right, preconsBox.bottom, bgcolor = color.new(bearDeltaColors, 50))
+        else
+            bullBoxBullVolBox := boxParams.new(preconsBox.left, mid, preconsBox.right, preconsBox.bottom, bgcolor = TRANSP)
+            bullBoxBearVolBox := boxParams.new(preconsBox.left, preconsBox.top, preconsBox.right, mid, bgcolor = TRANSP)
+    volBoxesArr. unshift(volBoxes.new(bullBoxBullVolBox, bullBoxBearVolBox))
+    poly3dArr. unshift(poly3d)
+    leanArr.unshift(f_emaLean())
+    preconsBox := boxParams.new(na, na, na, na)
+if not na(consBox) and consBox.active
+    consBox.right := bar_index
+if not na(preconsBox.right)
+    preconsBox.right := bar_index
+if bar_index > consBoxStart and poly3dArr.size() > 0 and bar_index > last_bar_index - HISTORYLIMIT and consBox.active
+    manageProgress(consBox, hLTF, lLTF, bullVol, bearVol, bar_index)
+bool boxBroken = false
+if ((invalidationMethod == "Wick Break" ? high[0] : close[0] ) > consBox.top or (invalidationMethod == "Wick Break" ? low[0] : close[0]) < consBox.bottom) and consBox.active
+    boxBroken := consBox.shown
+    if consBox.isRange
+        lastRngBrk := bar_index
+    brkMid = (consBox.top + consBox.bottom) / 2
+    if (invalidationMethod == "Wick Break" ? (high > consBox.top and not (low < consBox.bottom and close < brkMid)) : close > consBox.top)
+        upBreaks += 1
+    else
+        dnBreaks += 1
+    consBox.active := false
+if barstate.islast
+    if allConsBox.size() > 0
+        for i = 0 to allConsBox.size() - 1
+            allConsBox.get(i).delete()
+    allConsBox.clear()
+    if allPolylines.size() > 0
+        for i = 0 to allPolylines.size() - 1
+            allPolylines.get(i).delete()
+    allPolylines.clear()
+    shownIdx = array.new<int>()
+    if showBoxes and not cleanMode and consBoxArr.size() > 0
+        for i = 0 to consBoxArr.size() - 1
+            if consBoxArr.get(i).shown
+                shownIdx.push(i)
+                if shownIdx.size() >= showLastX
+                    break
+    shownRev = shownIdx.copy()
+    shownRev.reverse()
+    for i in shownIdx
+        _consBox = consBoxArr.get(i)
+        if _consBox.left > last_bar_index - HISTORYLIMIT
+            allConsBox.unshift(box.new(_consBox.left, _consBox.top, _consBox.right, _consBox.bottom, bgcolor = color.new(color.gray, tintOn ? (i < leanArr.size() ? int(math.max(80, 93 - math.abs(leanArr.get(i) - 50) * 0.33)) : 90) : showVD and _consBox.left > last_bar_index - lowerTFLimit ? 100 : 50), border_width = 0))
+    for i in shownRev
+        poly3d_ = poly3dArr.get(i)
+        if not tintOn and not na(poly3d_.polyDeltaUp) and not na(poly3d_.polyDeltaDn) and poly3d_.left > last_bar_index - HISTORYLIMIT
+            allPolylines.unshift(f_poly(poly3d_.polyDeltaUp))
+            allPolylines.unshift(f_poly(poly3d_.polyDeltaDn))
+            if enable3D
+                allPolylines.unshift(f_poly(poly3d_.upSide))
+                if isHorz
+                    allPolylines.unshift(f_poly(poly3d_.dnSide))
+                allPolylines.unshift(f_poly(poly3d_.upDepth))
+                if isVert
+                    allPolylines.unshift(f_poly(poly3d_.upLeftDepth))
+    if tintOn
+        for i in shownIdx
+            _tb = consBoxArr.get(i)
+            if _tb.left > last_bar_index - HISTORYLIMIT and i < leanArr.size()
+                _ln = leanArr.get(i)
+                _tl = math.max(_tb.left, _tb.right - math.max(1, int((_tb.right - _tb.left) / 3)))
+                allConsBox.unshift(box.new(_tl, _tb.top, _tb.right, _tb.bottom, bgcolor = color.new(_ln >= 50 ? color.green : color.red, int(math.max(80, 93 - math.abs(_ln - 50) * 0.33))), border_width = 0))
+                _gl = 0.12 * atrVal
+                allConsBox.unshift(box.new(_tb.left, _tb.top, _tb.right, _tb.top - _gl, bgcolor = color.new(color.silver, 85), border_width = 0))
+                allConsBox.unshift(box.new(_tb.left, _tb.bottom + _gl, _tb.right, _tb.bottom, bgcolor = color.new(color.gray, 82), border_width = 0))
+                allConsBox.unshift(box.new(_tb.left, _tb.top, _tb.right, _tb.top, bgcolor = na, border_color = color.new(color.silver, 10), border_width = 2))
+                allConsBox.unshift(box.new(_tb.left, _tb.bottom, _tb.right, _tb.bottom, bgcolor = na, border_color = color.new(color.gray, 10), border_width = 2))
+    if isVert and not tintOn
+        for i in shownIdx
+            volBoxes_ = volBoxesArr.get(i)
+            if volBoxes_.bullBoxBullVolBox.left > last_bar_index - HISTORYLIMIT
+                for vb in array.from(volBoxes_.bullBoxBullVolBox, volBoxes_.bullBoxBearVolBox)
+                    allConsBox.unshift(box.new(vb.left, vb.top, vb.right, vb.bottom, bgcolor = vb.bgcolor, border_width = 0))
+f_xTxt(int d) => d == 1 ? "▲" : d == -1 ? "▼" : ""
+f_xCol(int d) => d == 1 ? color.new(color.green, 20) : d == -1 ? color.new(color.red, 20) : color.new(color.white, 0)
+f_tblRow(tb, row, tf, brib, b200, xd, bs, gp) =>
+    table.cell(tb, 0, row, tf, bgcolor=color.new(color.gray, 90))
+    _r = nz(brib)
+    _b = nz(b200)
+    table.cell(tb, 1, row, _r == 0 ? "-" : _r == 1 ? "Bull" : "Bear", bgcolor=_r == 0 ? color.new(color.gray, 70) : _r == 1 ? color.new(color.green, 60) : color.new(color.red, 60))
+    _bEst = math.abs(_b) == 2
+    table.cell(tb, 2, row, _b == 0 ? "-" : (_b > 0 ? "Bull" : "Bear"), bgcolor=_b == 0 ? color.new(color.gray, 70) : _b > 0 ? color.new(color.green, _bEst ? 80 : 60) : color.new(color.red, _bEst ? 80 : 60), tooltip=_bEst ? "Lighter: the candle touches the 200 EMA, so above or below is too close to call." : "")
+    table.cell(tb, 3, row, f_xTxt(xd), bgcolor=f_xCol(xd), text_color=color.white)
+    _cn = nz(gp, -1)
+    table.cell(tb, 4, row, _cn < 0 ? "-" : _cn == 0 ? "NEW" : "BOX " + str.tostring(_cn), bgcolor=_cn < 0 ? color.new(color.gray, 70) : _cn == 0 ? color.orange : color.new(color.gray, 20), text_color=color.white)
+    table.cell(tb, 5, row, nz(bs) == 1 ? "▲" : nz(bs) == -1 ? "▼" : "-", bgcolor=nz(bs) == 1 ? color.new(color.green, 20) : nz(bs) == -1 ? color.new(color.red, 20) : color.new(color.gray, 70), text_color=color.white)
+pos = tablePosition == "Top Left" ? position.top_left : tablePosition == "Bottom Right" ? position.bottom_right : tablePosition == "Bottom Left" ? position.bottom_left : position.top_right
+var table t = table.new(pos, 6, 6, bgcolor=color.new(color.white, 10), border_width=1, border_color=color.gray)
+if showTable and barstate.islast
+    table.set_position(t, pos)
+    table.cell(t, 0, 0, "TF", bgcolor=color.gray, text_color=color.white, tooltip="Panel build 2026-12-04 v29 (BOX column)")
+    table.cell(t, 1, 0, "20", bgcolor=color.gray, text_color=color.white)
+    table.cell(t, 2, 0, "200", bgcolor=color.gray, text_color=color.white)
+    table.cell(t, 3, 0, "DIR", bgcolor=color.gray, text_color=color.white, tooltip="Direction of the current candle on that timeframe: green up if close is above open, red down if below. It updates live.")
+    table.cell(t, 4, 0, "BOX", bgcolor=color.gray, text_color=color.white, tooltip="Consolidation box on that timeframe. NEW = a box just formed on the current candle. BOX 12 = a box is open and formed 12 candles ago. A dash = no open box. Same rules as the boxes on the chart (range candles, max height, break method).")
+    table.cell(t, 5, 0, "REVERSAL", bgcolor=color.gray, text_color=color.white, tooltip="The last reversal dot on that timeframe: green up arrow = buy from the bottom, red down arrow = sell from the top. It stays until the opposite dot prints.")
+    f_tblRow(t, 1, "2m", r_2, s200_2, d2, rv2, c2)
+    f_tblRow(t, 2, "5m", r_5, s200_5, d5, rv5, c5)
+    f_tblRow(t, 3, "15m", r_15, s200_15, d15, rv15, c15)
+    f_tblRow(t, 4, "1H", r_60, s200_60, d60, rv60, c60)
+    f_tblRow(t, 5, "4H", r_240, s200_240, d240, rv240, c240)
+
+alertcondition(boxFormed, title="New Consolidation Box Formed", message="New consolidation box forming on {{ticker}} {{interval}} @ {{close}}")
+alertcondition(boxBroken, title="Consolidation Box Broken", message="Price is breaking out of the consolidation box on {{ticker}} {{interval}} @ {{close}}")
+alertcondition(chochUp and emaApart, title="LS UP (low swept, then CHoCH up)", message="LS UP on {{ticker}} {{interval}} @ {{close}}: price swept the last swing low, then crossed above the last swing high (CHoCH up)")
+alertcondition(chochDown and emaApart, title="LS DOWN (high swept, then CHoCH down)", message="LS DOWN on {{ticker}} {{interval}} @ {{close}}: price swept the last swing high, then crossed below the last swing low (CHoCH down)")
+alertcondition(stBuy and barstate.isconfirmed, title="BUY (same as the BUY label on the chart)", message="BUY on {{ticker}} {{interval}} @ {{close}}: TDI ribbon turned green from below the gold line and the candle closed through the 9 and the 20")
+alertcondition(stSell and barstate.isconfirmed, title="SELL (same as the SELL label on the chart)", message="SELL on {{ticker}} {{interval}} @ {{close}}: TDI ribbon turned red from above the gold line and the candle closed through the 9 and the 20")
+
+// ===== LABELS: BUY / SELL / LS share one label per candle (nothing on top of anything) =====
+if barstate.isconfirmed
+    if showLQ and not cleanMode and chochUp
+        upTxt += (upTxt == "" ? "" : "\n") + "LS"
+        upCol := na(upCol) ? color.lime : upCol
+    if showLQ and not cleanMode and chochDown
+        dnTxt += (dnTxt == "" ? "" : "\n") + "LS"
+        dnCol := na(dnCol) ? color.red : dnCol
+    if upTxt != ""
+        label.new(bar_index, low - 0.5 * atrVal, upTxt, style=label.style_label_up, color=upCol, textcolor=color.white, size=size.small)
+    if dnTxt != ""
+        label.new(bar_index, high + 0.5 * atrVal, dnTxt, style=label.style_label_down, color=dnCol, textcolor=color.white, size=size.small)
+hasUpL = upTxt != "" and barstate.isconfirmed
+hasDnL = dnTxt != "" and barstate.isconfirmed
+upLines = str.length(upTxt) - str.length(str.replace_all(upTxt, "\n", "")) + 1
+dnLines = str.length(dnTxt) - str.length(str.replace_all(dnTxt, "\n", "")) + 1
+// ===== REVERSAL DOT DRAWING (never hidden) =====
+// Each dot is its own see-through label (size set by "Dot size", default = the size of the dots on the TDI), drawn on the lowest low / highest high of the run.
+// Blank lines go in front of it (one per line of the label already on that candle), so it lands just BEYOND that label.
+dotBlank = " "
+var array<int> upLnHist = array.new<int>()
+var array<int> dnLnHist = array.new<int>()
+if upLnHist.size() <= bar_index
+    upLnHist.push(hasUpL ? upLines : 0)
+    dnLnHist.push(hasDnL ? dnLines : 0)
+else
+    upLnHist.set(bar_index, hasUpL ? upLines : 0)
+    dnLnHist.set(bar_index, hasDnL ? dnLines : 0)
+if dotsOn and dotGrn and not na(dotLo)
+    dotUpN = upLnHist.get(math.min(dotLoBar, upLnHist.size() - 1))
+    label.new(dotLoBar, dotLo - 0.5 * atrVal, dotUpN > 0 ? str.repeat(dotBlank, dotUpN, "\n") + "\n●" : "●", style=label.style_label_up, color=color.new(color.white, 100), textcolor=dotUpCol, size=dotSize)
+if dotsOn and dotRed and not na(dotHi)
+    dotDnN = dnLnHist.get(math.min(dotHiBar, dnLnHist.size() - 1))
+    label.new(dotHiBar, dotHi + 0.5 * atrVal, dotDnN > 0 ? "●\n" + str.repeat(dotBlank, dotDnN, "\n") : "●", style=label.style_label_down, color=color.new(color.white, 100), textcolor=dotDnCol, size=dotSize)

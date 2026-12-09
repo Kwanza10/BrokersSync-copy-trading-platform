@@ -2,6 +2,7 @@ const express = require('express');
 const brokerAccountService = require('../services/brokerAccountService');
 const tradeEventService = require('../services/tradeEventService');
 const tradeQueue = require('../lib/tradeQueue');
+const tradingViewSignalService = require('../services/tradingViewSignalService');
 
 const router = express.Router();
 
@@ -99,6 +100,51 @@ router.post('/trade', async (req, res) => {
     externalPositionId,
     source: 'webhook',
     rawPayload: req.body
+  });
+});
+
+// TradingView alerts (BIAS BREAKOUTS indicator). TradingView cannot send custom
+// headers, so the account's webhook token travels in the JSON alert message as
+// "token". See indicators/README.md for the exact message to paste.
+router.post('/tradingview', async (req, res) => {
+  const body = req.body || {};
+  const token = body.token;
+  if (!token || typeof token !== 'string') {
+    return res.status(401).json({ error: 'token is required in the alert message.' });
+  }
+
+  let account;
+  try {
+    account = await brokerAccountService.getBrokerAccountByWebhookToken(token);
+  } catch (error) {
+    console.error('TradingView webhook token lookup failed:', error.message);
+    return res.status(500).json({ error: 'Unable to verify webhook token.' });
+  }
+  if (!account || account.status !== 'active') {
+    return res.status(401).json({ error: 'Invalid or inactive webhook token.' });
+  }
+
+  const alert = tradingViewSignalService.validateAlert(body);
+  if (alert.error) return res.status(400).json({ error: alert.error });
+
+  brokerAccountService.touchLastSeen(account.id).catch((error) => {
+    console.error('Failed to update last-seen for TradingView account', account.id, error.message);
+  });
+
+  let plan;
+  try {
+    const open = await tradeEventService.getOpenPositionsForAccount(account.id);
+    plan = tradingViewSignalService.buildEvents(alert, open);
+  } catch (error) {
+    console.error('TradingView signal planning failed:', error.message);
+    return res.status(500).json({ error: 'Unable to process signal.' });
+  }
+
+  // TradingView gives up after ~3s, so answer first and copy afterwards.
+  res.status(200).json({ received: true, ignored: plan.ignored, events: plan.events.length });
+
+  plan.events.forEach((event) => {
+    tradeQueue.push({ ...event, sourceAccountId: account.id, source: 'tradingview', rawPayload: { ...body, token: undefined } });
   });
 });
 
