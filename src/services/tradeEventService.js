@@ -120,7 +120,7 @@ async function getOpenPositionsForAccount(sourceAccountId) {
   return result.rows.filter((row) => row.event_type !== 'position_closed').map(toDTO);
 }
 
-// Webhook bridges (MT4/5 EAs) retry on timeout/connection-reset without any
+// Webhook senders retry on timeout/connection-reset without any
 // idempotency key of their own, so the same position event can arrive twice.
 // Fast pre-check used by the webhook route to skip queuing entirely on an
 // obvious retry. This is a best-effort check (a same-millisecond double

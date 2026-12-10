@@ -79,7 +79,7 @@ CREATE TABLE IF NOT EXISTS admin_alerts (
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
--- Webhook + poll-driven copy-trading hub (MT4/MT5/TradeLocker).
+-- Webhook + poll-driven copy-trading hub (TradeLocker).
 -- Note: "trade_events" is already taken above by the strategy-marketplace
 -- allocation feature (different shape: strategy_id/quantity/pnl, unrelated to
 -- raw broker-account trade mirroring), so this feature's event table is named
@@ -89,7 +89,7 @@ CREATE TABLE IF NOT EXISTS admin_alerts (
 CREATE TABLE IF NOT EXISTS broker_accounts (
   id UUID PRIMARY KEY,
   user_id UUID NOT NULL REFERENCES users(id),
-  platform VARCHAR(20) NOT NULL CHECK (platform IN ('mt4', 'mt5', 'tradelocker')),
+  platform VARCHAR(20) NOT NULL CHECK (platform IN ('tradelocker')),
   role VARCHAR(20) NOT NULL DEFAULT 'both' CHECK (role IN ('master', 'follower', 'both')),
   label VARCHAR(200),
   credentials_encrypted TEXT NOT NULL,
@@ -106,12 +106,10 @@ CREATE TABLE IF NOT EXISTS broker_accounts (
 -- table, so this column needs its own idempotent add for databases that
 -- already ran an earlier version of this schema. Set at creation (a real
 -- connectivity proof for TradeLocker, whose credentials are login-checked
--- synchronously) and refreshed on every authenticated call an MT4/5 EA or
--- the TradeLocker poller makes for that account - see touchLastSeen() in
+-- synchronously) and refreshed on every authenticated webhook call or
+-- TradeLocker poller cycle for that account - see touchLastSeen() in
 -- brokerAccountService.js. Lets "Broker Accounts" show whether an account
--- is actually still connected, not just whether it was ever created,
--- which matters most for an MT4/5 follower: a successful poll produces no
--- log line in the EA's Experts tab, so this is the only positive signal.
+-- is actually still connected, not just whether it was ever created.
 ALTER TABLE broker_accounts ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMP WITH TIME ZONE DEFAULT NOW();
 
 -- A "Copy Me" master account: meant to be followed by many people rather
@@ -128,9 +126,9 @@ CREATE INDEX IF NOT EXISTS idx_broker_accounts_platform_role ON broker_accounts(
 CREATE TABLE IF NOT EXISTS symbol_mappings (
   id UUID PRIMARY KEY,
   user_id UUID REFERENCES users(id),
-  source_platform VARCHAR(20) NOT NULL CHECK (source_platform IN ('mt4', 'mt5', 'tradelocker')),
+  source_platform VARCHAR(20) NOT NULL CHECK (source_platform IN ('tradelocker')),
   source_symbol VARCHAR(40) NOT NULL,
-  target_platform VARCHAR(20) NOT NULL CHECK (target_platform IN ('mt4', 'mt5', 'tradelocker')),
+  target_platform VARCHAR(20) NOT NULL CHECK (target_platform IN ('tradelocker')),
   target_symbol VARCHAR(40) NOT NULL,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
   updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
@@ -220,32 +218,3 @@ CREATE TABLE IF NOT EXISTS copy_executions (
 
 CREATE INDEX IF NOT EXISTS idx_copy_executions_trade_event ON copy_executions(trade_event_id);
 CREATE INDEX IF NOT EXISTS idx_copy_executions_follower ON copy_executions(follower_account_id);
-
--- MT4/MT5 have no cloud API - an EA running inside the actual terminal is
--- the only way to place/modify/close orders there. It can push events out
--- via WebRequest (reuses /api/webhook/trade, same as any other bridge), but
--- it can't accept inbound connections, so the reverse direction (commanding
--- an MT4/5 *follower* to open/close/modify) has to be pull-based: this
--- table is the queue the EA polls (GET /api/bridge/commands) and reports
--- back to (POST /api/bridge/commands/:id/ack).
-CREATE TABLE IF NOT EXISTS bridge_commands (
-  id UUID PRIMARY KEY,
-  execution_id UUID NOT NULL REFERENCES copy_executions(id),
-  follower_account_id UUID NOT NULL REFERENCES broker_accounts(id),
-  command_type VARCHAR(20) NOT NULL CHECK (command_type IN ('open', 'close', 'modify')),
-  symbol VARCHAR(40),
-  side VARCHAR(10) CHECK (side IN ('buy', 'sell')),
-  size NUMERIC(12, 4),
-  sl NUMERIC(14, 5),
-  tp NUMERIC(14, 5),
-  target_position_id VARCHAR(100),
-  status VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'sent', 'acked')),
-  result_status VARCHAR(20) CHECK (result_status IN ('executed', 'failed')),
-  result_position_id VARCHAR(100),
-  error_message TEXT,
-  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-  sent_at TIMESTAMP WITH TIME ZONE,
-  acked_at TIMESTAMP WITH TIME ZONE
-);
-
-CREATE INDEX IF NOT EXISTS idx_bridge_commands_follower_pending ON bridge_commands(follower_account_id, status);

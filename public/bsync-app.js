@@ -232,11 +232,11 @@
 
   window.addEventListener('load', initGoogleSignIn);
 
-  // Add Connection modal - a guided Platform -> Details -> Connect wizard
-  // for adding a single broker connection (mirrors an "Add Connection"
-  // pattern used elsewhere: platform picker cards, then a details step,
-  // then a final connect step that shows the result inline).
-  let connPlatform = null;
+  // Add Connection modal - a guided Details -> Connect wizard for adding a
+  // single broker connection (a details step, then a final connect step
+  // that shows the result inline). There is only one kind of connection,
+  // so there is no platform picker.
+  const connPlatform = 'tradelocker';
   let connStep = 1;
 
   // The "Copy Me" (public) toggle only makes sense for an account that can
@@ -248,8 +248,6 @@
   document.getElementById('connRole').addEventListener('change', updateConnIsPublicVisibility);
 
   function resetConnectionModal() {
-    connPlatform = null;
-    document.querySelectorAll('.platform-card').forEach((c) => c.classList.remove('selected'));
     document.getElementById('connLabel').value = '';
     document.getElementById('connBalance').value = '';
     document.getElementById('connTlEmail').value = '';
@@ -300,7 +298,7 @@
 
   function openConnectionModal() {
     resetConnectionModal();
-    goToConnStep(1);
+    goToConnStep(2);
     document.getElementById('connectionModalOverlay').classList.add('open');
   }
 
@@ -308,43 +306,36 @@
     document.getElementById('connectionModalOverlay').classList.remove('open');
   }
 
-  function selectConnPlatform(platform) {
-    connPlatform = platform;
-    document.querySelectorAll('.platform-card').forEach((c) => c.classList.toggle('selected', c.dataset.platform === platform));
-  }
-
   function goToConnStep(n) {
     connStep = n;
-    document.getElementById('connStep1').style.display = n === 1 ? '' : 'none';
     document.getElementById('connStep2').style.display = n === 2 ? '' : 'none';
     document.getElementById('connStep3').style.display = n === 3 ? '' : 'none';
 
-    [1, 2, 3].forEach((i) => {
+    [2, 3].forEach((i) => {
       const circle = document.getElementById('stepCircle' + i);
       circle.className = 'step-circle' + (i < n ? ' done' : i === n ? ' active' : '');
-      circle.textContent = i < n ? '✓' : String(i);
+      circle.textContent = i < n ? '✓' : String(i - 1);
     });
-    document.getElementById('stepLine1').className = 'step-line' + (n > 1 ? ' done' : '');
     document.getElementById('stepLine2').className = 'step-line' + (n > 2 ? ' done' : '');
 
-    document.getElementById('connModalBackBtn').style.display = n > 1 ? '' : 'none';
+    document.getElementById('connModalBackBtn').style.display = n > 2 ? '' : 'none';
     document.getElementById('connModalNextBtn').style.display = n < 3 ? '' : 'none';
     document.getElementById('connModalConnectBtn').style.display = n === 3 ? '' : 'none';
     document.getElementById('connModalDoneBtn').style.display = 'none';
 
     if (n === 2) {
-      document.getElementById('connTlFields').style.display = connPlatform === 'tradelocker' ? 'grid' : 'none';
+      document.getElementById('connTlFields').style.display = 'grid';
       updateConnIsPublicVisibility();
     }
     if (n === 3) {
       document.getElementById('connTlAccountPicker').style.display = 'none';
       document.getElementById('connTlAccountPicker').innerHTML = '';
       document.getElementById('connModalConnectBtn').disabled = false;
-      const label = document.getElementById('connLabel').value.trim() || connPlatform;
+      const label = document.getElementById('connLabel').value.trim() || 'this account';
       const role = document.getElementById('connRole').value;
       const environment = document.getElementById('connEnvironment').value;
       document.getElementById('connSummary').textContent =
-        'Connecting "' + label + '" (' + connPlatform.toUpperCase() + ', ' + role + ', ' + environment + '). Click Connect to finish.';
+        'Connecting "' + label + '" (' + role + ', ' + environment + '). Click Connect to finish.';
     }
   }
 
@@ -363,10 +354,6 @@
   });
 
   document.getElementById('connModalNextBtn').addEventListener('click', async () => {
-    if (connStep === 1 && !connPlatform) {
-      alert('Pick a platform first.');
-      return;
-    }
     if (connStep === 2) {
       const label = document.getElementById('connLabel').value.trim();
       if (!label) {
@@ -426,18 +413,13 @@
     const balance = Number(document.getElementById('connBalance').value) || 0;
     const isPublic = document.getElementById('connIsPublic').checked;
 
-    let credentials;
-    if (connPlatform === 'tradelocker') {
-      credentials = {
-        email: document.getElementById('connTlEmail').value.trim(),
-        password: document.getElementById('connTlPassword').value,
-        server: document.getElementById('connTlServer').value.trim(),
-        accountId: document.getElementById('connTlAccountId').value.trim(),
-        accNum: document.getElementById('connTlAccNum').value.trim()
-      };
-    } else {
-      credentials = { note: 'Bridge EA uses the webhook token below; no REST login required yet.' };
-    }
+    const credentials = {
+      email: document.getElementById('connTlEmail').value.trim(),
+      password: document.getElementById('connTlPassword').value,
+      server: document.getElementById('connTlServer').value.trim(),
+      accountId: document.getElementById('connTlAccountId').value.trim(),
+      accNum: document.getElementById('connTlAccNum').value.trim()
+    };
 
     const connectBtn = document.getElementById('connModalConnectBtn');
     connectBtn.disabled = true;
@@ -448,7 +430,7 @@
       document.getElementById('connResultMessage').className = 'message success';
       document.getElementById('connResultMessage').textContent = 'Connected.';
       document.getElementById('connResultCallout').innerHTML =
-        '<div class="token-callout">Webhook token (shown once - configure this in your bridge EA / TradeLocker poller now):<br>' +
+        '<div class="token-callout">Webhook token (shown once - keep it safe):<br>' +
         data.webhookToken + '</div>';
       document.getElementById('connModalConnectBtn').style.display = 'none';
       document.getElementById('connModalBackBtn').style.display = 'none';
@@ -464,17 +446,10 @@
   });
 
   // Quick Add Multiple Accounts - a repeatable-row table so several
-  // master/follower accounts (MT4, MT5, or TradeLocker) can be registered in
-  // one pass instead of resubmitting the single-account form above for each
-  // one. Each row is a pair of <tr>s: the visible summary row, plus a
-  // TradeLocker-only credentials row that's hidden unless that row's
-  // platform is set to TradeLocker.
+  // master/follower accounts can be registered in one pass instead of
+  // resubmitting the single-account form above for each one. Each row is a
+  // pair of <tr>s: the visible summary row, plus a login-details row.
   let bulkRowCounter = 0;
-
-  function toggleBulkPlatform(i) {
-    const platform = document.getElementById('bulkPlatform_' + i).value;
-    document.getElementById('bulkCredRow_' + i).style.display = platform === 'tradelocker' ? '' : 'none';
-  }
 
   function removeBulkRow(i) {
     const credRow = document.getElementById('bulkCredRow_' + i);
@@ -490,12 +465,8 @@
     const tr = document.createElement('tr');
     tr.id = 'bulkRow_' + i;
     tr.innerHTML =
-      '<td><select id="bulkPlatform_' + i + '" onchange="toggleBulkPlatform(' + i + ')">' +
-        '<option value="mt4">MT4</option><option value="mt5">MT5</option><option value="tradelocker">TradeLocker</option>' +
-      '</select></td>' +
       '<td><select id="bulkRole_' + i + '"><option value="master">Master</option><option value="follower">Follower</option><option value="both">Both</option></select></td>' +
-      '<td><input id="bulkLabel_' + i + '" type="text" placeholder="e.g. MT5 Follower #2" /></td>' +
-      '<td><input id="bulkAccountNumber_' + i + '" type="text" placeholder="account login number" /></td>' +
+      '<td><input id="bulkLabel_' + i + '" type="text" placeholder="e.g. Follower #2" /></td>' +
       '<td><select id="bulkEnvironment_' + i + '"><option value="demo">Demo</option><option value="live">Live</option></select></td>' +
       '<td><input id="bulkBalance_' + i + '" type="number" step="0.01" placeholder="10000" /></td>' +
       '<td><button type="button" class="small danger" onclick="removeBulkRow(' + i + ')">Remove</button></td>';
@@ -503,9 +474,8 @@
 
     const credRow = document.createElement('tr');
     credRow.id = 'bulkCredRow_' + i;
-    credRow.style.display = 'none';
     credRow.innerHTML =
-      '<td colspan="7">' +
+      '<td colspan="5">' +
       '<div style="display:grid;grid-template-columns:repeat(5, 1fr);gap:10px;background:#0e1420;border:1px solid var(--border);border-radius:6px;padding:10px;">' +
       '<div class="field"><label>TradeLocker Email</label><input id="bulkTlEmail_' + i + '" type="text" /></div>' +
       '<div class="field"><label>TradeLocker Password</label><span class="pw-wrap">' +
@@ -542,44 +512,30 @@
     // row and avoids hammering the server with a burst of inserts.
     for (const tr of rows) {
       const idSuffix = tr.id.split('_')[1];
-      const platform = document.getElementById('bulkPlatform_' + idSuffix).value;
+      const platform = 'tradelocker';
       const role = document.getElementById('bulkRole_' + idSuffix).value;
       const label = document.getElementById('bulkLabel_' + idSuffix).value.trim();
-      const accountNumber = document.getElementById('bulkAccountNumber_' + idSuffix).value.trim();
       const environment = document.getElementById('bulkEnvironment_' + idSuffix).value;
       const balance = Number(document.getElementById('bulkBalance_' + idSuffix).value) || 0;
 
       if (!label) {
-        results.push({ ok: false, label: platform + ' row', error: 'Skipped - enter a label first.' });
+        results.push({ ok: false, label: 'Row', error: 'Skipped - enter a label first.' });
         continue;
       }
 
-      let credentials;
-      if (platform === 'tradelocker') {
-        credentials = {
-          email: document.getElementById('bulkTlEmail_' + idSuffix).value.trim(),
-          password: document.getElementById('bulkTlPassword_' + idSuffix).value,
-          server: document.getElementById('bulkTlServer_' + idSuffix).value.trim(),
-          accountId: document.getElementById('bulkTlAccountId_' + idSuffix).value.trim(),
-          accNum: document.getElementById('bulkTlAccNum_' + idSuffix).value.trim()
-        };
-      } else {
-        // MT4/MT5 have no login to check, so this account number is the
-        // only thing that identifies the real underlying account - without
-        // it the same account could be added twice under two different
-        // labels (see assertNotDuplicateAccount in brokerAccountService.js).
-        if (!accountNumber) {
-          results.push({ ok: false, label, error: 'Skipped - enter the account\'s login number first.' });
-          continue;
-        }
-        credentials = { accountNumber, note: 'Bridge EA uses the webhook token below; no REST login required yet.' };
-      }
+      const credentials = {
+        email: document.getElementById('bulkTlEmail_' + idSuffix).value.trim(),
+        password: document.getElementById('bulkTlPassword_' + idSuffix).value,
+        server: document.getElementById('bulkTlServer_' + idSuffix).value.trim(),
+        accountId: document.getElementById('bulkTlAccountId_' + idSuffix).value.trim(),
+        accNum: document.getElementById('bulkTlAccNum_' + idSuffix).value.trim()
+      };
 
       try {
         const data = await api('POST', '/api/broker-accounts', { platform, role, label, environment, credentials, balance });
-        results.push({ ok: true, label: label || platform, webhookToken: data.webhookToken });
+        results.push({ ok: true, label: label || 'account', webhookToken: data.webhookToken });
       } catch (err) {
-        results.push({ ok: false, label: label || platform, error: err.message });
+        results.push({ ok: false, label: label || 'account', error: err.message });
       }
     }
 
@@ -651,9 +607,7 @@
   }
 
   // Relative "last seen" age, color-coded so a stale/never-connected
-  // MT4/5 account (whose EA gives no positive success signal of its own -
-  // a successful poll logs nothing in the terminal) stands out from one
-  // actively polling in every few seconds.
+  // account stands out from one actively polling in every few seconds.
   function lastSeenLabel(lastSeenAt) {
     if (!lastSeenAt) return '<span style="color:var(--muted);">Never</span>';
     const ageSec = Math.max(0, Math.floor((Date.now() - new Date(lastSeenAt).getTime()) / 1000));
@@ -682,7 +636,7 @@
         el.removedAccountsSummary.textContent = removed.length + ' removed account' + (removed.length === 1 ? '' : 's') + ' - click to restore';
         el.removedAccountsContainer.innerHTML = removed.map((a) =>
           '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border);font-size:12px;">' +
-          '<span>' + (a.label || a.platform + ' ' + a.role) + ' (' + a.platform + ', ' + a.role + ')</span>' +
+          '<span>' + (a.label || a.role) + ' (' + a.role + ')</span>' +
           '<button class="small" onclick="restoreAccount(\'' + a.id + '\')">Restore</button></div>'
         ).join('');
       } else {
@@ -698,12 +652,12 @@
 
       el.accountsContainer.className = '';
       el.accountsContainer.innerHTML =
-        '<table><thead><tr><th>ID</th><th>Label</th><th>Platform</th><th>Role</th><th>Env</th><th>Balance</th><th>Status</th><th>Last Seen</th><th></th></tr></thead><tbody>' +
+        '<table><thead><tr><th>ID</th><th>Label</th><th>Role</th><th>Env</th><th>Balance</th><th>Status</th><th>Last Seen</th><th></th></tr></thead><tbody>' +
         accounts.map((a) =>
           '<tr><td>' +
           '<input readonly value="' + a.id + '" onclick="this.select()" ' +
           'style="width:100%;font-family:monospace;font-size:11px;background:#0e1420;border:1px solid var(--border);border-radius:4px;color:var(--text);padding:4px 6px;" /></td>' +
-          '<td>' + (a.label || '-') + '</td><td>' + a.platform + '</td><td>' + a.role +
+          '<td>' + (a.label || '-') + '</td><td>' + a.role +
           (a.isPublic ? ' <span class="badge" style="background:var(--accent);">Copy Me</span>' : '') + '</td><td>' + a.environment +
           '</td><td>$' + a.balance.toFixed(2) + '</td><td>' + badge(a.status) + '</td><td>' + lastSeenLabel(a.lastSeenAt) + '</td>' +
           '<td><button class="small" onclick="regenerateWebhookToken(\'' + a.id + '\')">Regenerate token</button> ' +

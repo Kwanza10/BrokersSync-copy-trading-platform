@@ -38,7 +38,8 @@ router.post('/tradelocker/discover-accounts', async (req, res) => {
 });
 
 router.post('/', async (req, res) => {
-  const { platform, role, label, environment, credentials, balance, isPublic } = req.body;
+  // TradeLocker is the only platform, so callers don't need to send one.
+  const { platform = 'tradelocker', role, label, environment, credentials, balance, isPublic } = req.body;
 
   if (!credentials || typeof credentials !== 'object') {
     return res.status(400).json({ error: 'credentials object is required.' });
@@ -96,7 +97,7 @@ router.get('/', async (req, res) => {
 
 // Invalidates the current webhook token and issues a new one - the only way
 // to recover from a lost token, since it's never stored anywhere but its
-// hash. Any bridge/EA still using the old token starts getting 401s
+// hash. Any webhook sender still using the old token starts getting 401s
 // immediately and needs its config updated with the new one.
 router.post('/:id/webhook-token/regenerate', async (req, res) => {
   try {

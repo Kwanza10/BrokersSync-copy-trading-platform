@@ -29,7 +29,6 @@ const brokerAccountRoutes = require('./routes/broker-accounts');
 const copyRelationshipRoutes = require('./routes/copy-relationships');
 const symbolMappingRoutes = require('./routes/symbol-mappings');
 const webhookRoutes = require('./routes/webhook');
-const mtBridgeRoutes = require('./routes/mtBridge');
 const tradeFeedRoutes = require('./routes/trade-feed');
 const settingsRoutes = require('./routes/settings');
 const tradeQueue = require('./lib/tradeQueue');
@@ -120,7 +119,6 @@ app.get('/api/enterprise/status', (req, res) => {
 seedData();
 
 app.use('/api/auth', authRoutes);
-app.use('/api/ea', require('./routes/ea'));
 app.use('/api/accounts', accountRoutes);
 app.use('/api/brokers', brokerRoutes);
 app.use('/api/strategies', strategyRoutes);
@@ -140,7 +138,6 @@ app.use('/api/broker-accounts', brokerAccountRoutes);
 app.use('/api/copy-relationships', copyRelationshipRoutes);
 app.use('/api/symbol-mappings', symbolMappingRoutes);
 app.use('/api/webhook', webhookRoutes);
-app.use('/api/bridge', mtBridgeRoutes);
 app.use('/api/trade-feed', tradeFeedRoutes);
 app.use('/api/settings', settingsRoutes);
 

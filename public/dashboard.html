@@ -163,31 +163,6 @@
   .step-label { font-size: 11px; color: var(--muted); white-space: nowrap; }
   .step-line { flex: 1; height: 2px; background: #2a3646; margin: 0 8px 18px; }
   .step-line.done { background: var(--green); }
-  .platform-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
-  .platform-card {
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 20px 12px;
-    text-align: center;
-    cursor: pointer;
-    transition: border-color .15s, background .15s;
-    font-size: 13px;
-    font-weight: 600;
-  }
-  .platform-card:hover { border-color: var(--accent); }
-  .platform-card.selected { border-color: var(--accent); background: rgba(59,130,246,0.1); }
-  .platform-icon {
-    width: 48px;
-    height: 48px;
-    margin: 0 auto 10px;
-    border-radius: 10px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: #fff;
-    font-weight: 700;
-    font-size: 16px;
-  }
   .modal-footer { display: flex; align-items: center; gap: 8px; margin-top: 20px; }
 </style>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -253,7 +228,7 @@
     <section class="panel">
       <h2>Connections</h2>
       <p style="font-size: 13px; color: var(--muted); margin-top: 0;">
-        Connect a TradeLocker, MT4, or MT5 account in a few guided steps.
+        Connect an account in a few guided steps.
       </p>
       <button type="button" id="openConnectionModalBtn">+ Add Connection</button>
     </section>
@@ -314,14 +289,12 @@
     <h2>Quick Add Multiple Accounts</h2>
     <p style="font-size: 13px; color: var(--muted); margin-top: 0;">
       Add several master and follower accounts in one go - handy when one master needs to push
-      to more than one follower account. MT4/MT5 rows need a label and their actual account
-      login number (used to stop the same account being added twice under different labels),
-      plus a balance (the EA connects later via its own webhook token, shown per row once added).
-      Pick TradeLocker for a row to reveal its login fields (email, password, server) inline.
+      to more than one follower account. Each row needs a label and its login details
+      (email, password, server), shown inline under the row, plus a balance.
     </p>
     <div style="overflow-x: auto;">
       <table>
-        <thead><tr><th style="width:110px;">Platform</th><th style="width:110px;">Role</th><th>Label</th><th style="width:140px;">Account #</th><th style="width:110px;">Environment</th><th style="width:130px;">Balance</th><th></th></tr></thead>
+        <thead><tr><th style="width:110px;">Role</th><th>Label</th><th style="width:110px;">Environment</th><th style="width:130px;">Balance</th><th></th></tr></thead>
         <tbody id="bulkAccountsBody"></tbody>
       </table>
     </div>
@@ -370,66 +343,13 @@
 
     <div class="step-indicator">
       <div class="step-item">
-        <div class="step-circle" id="stepCircle1">1</div>
-        <div class="step-label">Platform</div>
-      </div>
-      <div class="step-line" id="stepLine1"></div>
-      <div class="step-item">
-        <div class="step-circle" id="stepCircle2">2</div>
+        <div class="step-circle" id="stepCircle2">1</div>
         <div class="step-label">Details</div>
       </div>
       <div class="step-line" id="stepLine2"></div>
       <div class="step-item">
-        <div class="step-circle" id="stepCircle3">3</div>
+        <div class="step-circle" id="stepCircle3">2</div>
         <div class="step-label">Connect</div>
-      </div>
-    </div>
-
-    <div id="connStep1">
-      <p style="font-size:13px;color:var(--muted);margin-top:0;">Choose the platform you want to connect.</p>
-      <div class="platform-grid">
-        <div class="platform-card" data-platform="tradelocker" onclick="selectConnPlatform('tradelocker')">
-          <div class="platform-icon">
-            <svg width="48" height="48" viewBox="0 0 48 48">
-              <rect width="48" height="48" rx="10" fill="#0d0d0d"/>
-              <path d="M12,14 H36 V24 H32 V18 H12 Z" fill="#fff"/>
-              <path d="M12,24 H16 V30 H36 V34 H12 Z" fill="#fff"/>
-            </svg>
-          </div>
-          <div>TradeLocker</div>
-        </div>
-        <div class="platform-card" data-platform="mt4" onclick="selectConnPlatform('mt4')">
-          <div class="platform-icon">
-            <svg width="48" height="48" viewBox="0 0 48 48">
-              <rect width="48" height="48" rx="10" fill="#1477c9"/>
-              <circle cx="24" cy="19" r="8" fill="#5cb85c"/>
-              <circle cx="24" cy="12.5" r="4.2" fill="#5cb85c"/>
-              <circle cx="16" cy="29" r="8" fill="#e0b13a"/>
-              <circle cx="16" cy="22.5" r="4.2" fill="#e0b13a"/>
-              <circle cx="32" cy="29" r="8" fill="#4a90d9"/>
-              <circle cx="32" cy="22.5" r="4.2" fill="#4a90d9"/>
-              <circle cx="24" cy="24" r="8.5" fill="#fff"/>
-              <text x="24" y="29" text-anchor="middle" font-size="13" font-weight="700" fill="#f5820d" font-family="Arial, sans-serif">4</text>
-            </svg>
-          </div>
-          <div>MetaTrader 4</div>
-        </div>
-        <div class="platform-card" data-platform="mt5" onclick="selectConnPlatform('mt5')">
-          <div class="platform-icon">
-            <svg width="48" height="48" viewBox="0 0 48 48">
-              <rect width="48" height="48" rx="10" fill="#1477c9"/>
-              <circle cx="24" cy="19" r="8" fill="#5cb85c"/>
-              <circle cx="24" cy="12.5" r="4.2" fill="#5cb85c"/>
-              <circle cx="16" cy="29" r="8" fill="#e0b13a"/>
-              <circle cx="16" cy="22.5" r="4.2" fill="#e0b13a"/>
-              <circle cx="32" cy="29" r="8" fill="#4a90d9"/>
-              <circle cx="32" cy="22.5" r="4.2" fill="#4a90d9"/>
-              <circle cx="24" cy="24" r="8.5" fill="#fff"/>
-              <text x="24" y="29" text-anchor="middle" font-size="13" font-weight="700" fill="#f5820d" font-family="Arial, sans-serif">5</text>
-            </svg>
-          </div>
-          <div>MetaTrader 5</div>
-        </div>
       </div>
     </div>
 

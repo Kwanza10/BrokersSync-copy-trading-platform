@@ -3,7 +3,7 @@ const db = require('../lib/db');
 const cipher = require('../lib/credentialCipher');
 const followerLimitService = require('./followerLimitService');
 
-const PLATFORMS = ['mt4', 'mt5', 'tradelocker'];
+const PLATFORMS = ['tradelocker'];
 const ROLES = ['master', 'follower', 'both'];
 const ENVIRONMENTS = ['demo', 'live'];
 
@@ -53,22 +53,15 @@ async function assertPrivateMasterSlotAvailable(userId) {
 
 // Identifies the real underlying account regardless of what label it's
 // given - reusing the same identity here (TradeLocker's own accountId +
-// accNum, or an MT4/MT5 account's login number typed into Quick Add's
-// Account # field) would silently create a second row copying the exact
+// accNum) would silently create a second row copying the exact
 // same trades twice. credentials_encrypted has to be decrypted per row to
 // compare since none of this is stored in its own column.
-function sameAccountIdentity(platform, a, b) {
-  if (platform === 'tradelocker') {
-    return a.accountId && a.accNum && String(a.accountId) === String(b.accountId) && String(a.accNum) === String(b.accNum);
-  }
-  return a.accountNumber && String(a.accountNumber) === String(b.accountNumber);
+function sameAccountIdentity(a, b) {
+  return a.accountId && a.accNum && String(a.accountId) === String(b.accountId) && String(a.accNum) === String(b.accNum);
 }
 
 async function assertNotDuplicateAccount(userId, platform, environment, credentials) {
-  const hasIdentity = platform === 'tradelocker'
-    ? credentials.accountId && credentials.accNum
-    : credentials.accountNumber;
-  if (!hasIdentity) return;
+  if (!(credentials.accountId && credentials.accNum)) return;
 
   const result = await db.query(
     `SELECT id, label, credentials_encrypted FROM broker_accounts
@@ -83,17 +76,16 @@ async function assertNotDuplicateAccount(userId, platform, environment, credenti
     } catch (error) {
       continue;
     }
-    if (sameAccountIdentity(platform, credentials, existing)) {
-      const identity = platform === 'tradelocker' ? `accountId=${credentials.accountId}` : `account #${credentials.accountNumber}`;
+    if (sameAccountIdentity(credentials, existing)) {
       throw new Error(
-        `This account (${identity}) is already connected as "${row.label || row.id}". ` +
+        `This account (accountId=${credentials.accountId}) is already connected as "${row.label || row.id}". ` +
         `Remove that one first if you want to reconnect it under a different label.`
       );
     }
   }
 }
 
-async function createBrokerAccount({ userId, platform, role, label, environment, credentials, balance, isPublic }) {
+async function createBrokerAccount({ userId, platform = 'tradelocker', role, label, environment, credentials, balance, isPublic }) {
   if (!PLATFORMS.includes(platform)) {
     throw new Error(`platform must be one of: ${PLATFORMS.join(', ')}`);
   }
@@ -106,9 +98,8 @@ async function createBrokerAccount({ userId, platform, role, label, environment,
   if (!credentials || typeof credentials !== 'object') {
     throw new Error('credentials object is required.');
   }
-  // MT4/MT5 accounts have no credentials to fail login on (the EA connects
-  // later via webhook token), so without this an empty label would sail
-  // through and create a real, blank, un-attributable account.
+  // Without this an empty label would sail through and create a real,
+  // blank, un-attributable account.
   if (!label || !label.trim()) {
     throw new Error('label is required.');
   }
@@ -203,11 +194,10 @@ async function updateBalance(accountId, balance) {
   await db.query(`UPDATE broker_accounts SET balance = $1, updated_at = NOW() WHERE id = $2`, [balance, accountId]);
 }
 
-// Called on every authenticated bridge/webhook call an account's token
-// makes (see mtBridge.js, webhook.js) and on every successful TradeLocker
-// poll cycle (tradeLockerPoller.js) - the only positive signal a follower
-// EA actually connected, since a successful poll produces no log line of
-// its own. Fire-and-forget from callers; a lost heartbeat update isn't
+// Called on every authenticated webhook call an account's token makes
+// (see webhook.js) and on every successful TradeLocker poll cycle
+// (tradeLockerPoller.js) - the positive signal an account is still
+// connected. Fire-and-forget from callers; a lost heartbeat update isn't
 // worth failing the request over.
 async function touchLastSeen(accountId) {
   await db.query(`UPDATE broker_accounts SET last_seen_at = NOW() WHERE id = $1`, [accountId]);

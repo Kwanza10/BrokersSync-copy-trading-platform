@@ -29,7 +29,7 @@ function validatePayload(body) {
   return null;
 }
 
-// Bridges (MT4/5 EAs) don't log in - each BrokerAccount carries
+// Webhook senders don't log in - each BrokerAccount carries
 // its own webhook token, issued once at creation (POST /api/broker-accounts).
 router.post('/trade', async (req, res) => {
   const token = req.headers['x-webhook-token'];
@@ -60,7 +60,7 @@ router.post('/trade', async (req, res) => {
 
   const externalPositionId = String(req.body.externalPositionId);
 
-  // Bridges retry a webhook POST on timeout/connection-reset without any
+  // Senders retry a webhook POST on timeout/connection-reset without any
   // idempotency key of their own, which would otherwise re-copy (or
   // re-close) the same master position to followers a second time. Treat a
   // same-state event for the same master position arriving again within a
@@ -83,7 +83,7 @@ router.post('/trade', async (req, res) => {
     return res.status(500).json({ error: 'Unable to verify webhook event.' });
   }
 
-  // Respond immediately so the sending bridge doesn't time out or retry;
+  // Respond immediately so the sender doesn't time out or retry;
   // actual copy-engine processing happens off the request/response cycle.
   res.status(200).json({ received: true });
 

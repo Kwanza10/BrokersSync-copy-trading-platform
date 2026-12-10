@@ -1,5 +1,4 @@
 const providers = [
-  { id: 'mt5', name: 'MetaTrader 5', type: 'forex', status: 'connected' },
   { id: 'ctrader', name: 'cTrader', type: 'forex', status: 'connected' },
   { id: 'binance', name: 'Binance', type: 'crypto', status: 'maintenance' },
   { id: 'interactive-brokers', name: 'Interactive Brokers', type: 'multi-asset', status: 'connected' }
