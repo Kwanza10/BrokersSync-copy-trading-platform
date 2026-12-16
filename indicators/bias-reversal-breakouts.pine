@@ -728,22 +728,30 @@ if showTable and barstate.islast
 
 alertcondition(boxFormed and barstate.isconfirmed, title="New Consolidation Box Formed (fires when the candle closes)", message="New consolidation box formed on {{ticker}} {{interval}} @ {{close}} (candle closed)")
 alertcondition(boxBroken and barstate.isconfirmed, title="Consolidation Box Broken (fires when the candle closes)", message="Price broke out of the consolidation box on {{ticker}} {{interval}} @ {{close}} (candle closed)")
-alertcondition(dotsOn and dotCUp and barstate.isconfirmed, title="PULLBACK GREEN (first dot, buy from the bottom)", message="PULLBACK dot GREEN on {{ticker}} {{interval}} @ {{close}}: the 9 EMA and the 20 were widest apart below price and price just broke up from the lowest low (buy from the bottom)")
-alertcondition(dotsOn and dotCDn and barstate.isconfirmed, title="PULLBACK RED (first dot, sell from the top)", message="PULLBACK dot RED on {{ticker}} {{interval}} @ {{close}}: the 9 EMA and the 20 were widest apart above price and price just broke down from the highest high (sell from the top)")
-alertcondition(dotsOn and dotRUp and barstate.isconfirmed, title="TRUE REVERSAL GREEN (second dot: closed over the 20)", message="TRUE reversal GREEN on {{ticker}} {{interval}} @ {{close}}: after the green dot, a candle closed over the 20 (second dot)")
-alertcondition(dotsOn and dotRDn and barstate.isconfirmed, title="TRUE REVERSAL RED (second dot: closed under the 20)", message="TRUE reversal RED on {{ticker}} {{interval}} @ {{close}}: after the red dot, a candle closed under the 20 (second dot)")
+// ONE set of "fire" flags drives BOTH the dots on the chart AND their alerts (single dot = pullback, double dot = true reversal).
+// The dot is created inside the same candle-close that the alert fires on, so an alert can never arrive on a different candle than its dot.
+// (The single dot is PAINTED back on the lowest low / highest high, 1 to 3 candles earlier, but it is created, and its alert fires, when the trigger candle closes.)
+// "Show the single / double dots" only hides the picture. The alerts do not depend on it, the same way they do not depend on the triangle switch.
+bool fireDotUp = dotsOn and dotCUp and not na(dotCX) and barstate.isconfirmed
+bool fireDotDn = dotsOn and dotCDn and not na(dotCX) and barstate.isconfirmed
+bool fireRevUp = dotsOn and dotRUp and barstate.isconfirmed
+bool fireRevDn = dotsOn and dotRDn and barstate.isconfirmed
+alertcondition(fireDotUp, title="PULLBACK GREEN (first dot, buy from the bottom)", message="PULLBACK dot GREEN on {{ticker}} {{interval}} @ {{close}}: the 9 EMA and the 20 were widest apart below price and price just broke up from the lowest low (buy from the bottom)")
+alertcondition(fireDotDn, title="PULLBACK RED (first dot, sell from the top)", message="PULLBACK dot RED on {{ticker}} {{interval}} @ {{close}}: the 9 EMA and the 20 were widest apart above price and price just broke down from the highest high (sell from the top)")
+alertcondition(fireRevUp, title="TRUE REVERSAL GREEN (second dot: closed over the 20)", message="TRUE reversal GREEN on {{ticker}} {{interval}} @ {{close}}: after the green dot, a candle closed over the 20 (second dot)")
+alertcondition(fireRevDn, title="TRUE REVERSAL RED (second dot: closed under the 20)", message="TRUE reversal RED on {{ticker}} {{interval}} @ {{close}}: after the red dot, a candle closed under the 20 (second dot)")
 
 // ===== REVERSAL DOTS: drawn right ON the lowest low / highest high around the widest 9 / 20 separation =====
-if dotsOn and showOldDots and dotCUp and not na(dotCX)
+if showOldDots and fireDotUp
     label.new(dotCBar, dotCX - dotGap * atrVal, "●", style=label.style_label_center, color=color.new(color.white, 100), textcolor=dotUpCol, size=dotSize)
-if dotsOn and showOldDots and dotCDn and not na(dotCX)
+if showOldDots and fireDotDn
     label.new(dotCBar, dotCX + dotGap * atrVal, "●", style=label.style_label_center, color=color.new(color.white, 100), textcolor=dotDnCol, size=dotSize)
 // SECOND dot = the TRUE reversal. It fires on the candle that CLOSES past the 20 (the crossing candle itself), as two stacked dots on THAT candle.
 // The single (pullback) dot stays alone on its own candle and never changes into two dots.
-if dotsOn and showOldDots and dotRUp
+if showOldDots and fireRevUp
     label.new(bar_index, low - dotGap * atrVal, "●", style=label.style_label_center, color=color.new(color.white, 100), textcolor=dotUpCol, size=dotSize)
     label.new(bar_index, low - 2 * dotGap * atrVal, "●", style=label.style_label_center, color=color.new(color.white, 100), textcolor=dotUpCol, size=dotSize)
-if dotsOn and showOldDots and dotRDn
+if showOldDots and fireRevDn
     label.new(bar_index, high + dotGap * atrVal, "●", style=label.style_label_center, color=color.new(color.white, 100), textcolor=dotDnCol, size=dotSize)
     label.new(bar_index, high + 2 * dotGap * atrVal, "●", style=label.style_label_center, color=color.new(color.white, 100), textcolor=dotDnCol, size=dotSize)
 
