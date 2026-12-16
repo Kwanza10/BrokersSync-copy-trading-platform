@@ -798,34 +798,22 @@ bool dmDnSt = dmMouth and dmBelow >= dmSep * atrVal and dmBelow > dmBelow[2]
 // Same for the red diamond: it waits until the whole pair has been ABOVE the 200 again. At the start of the chart nothing is armed until the pair has been on the other side.
 var bool dmArmUp = false
 var bool dmArmDn = false
-bool dmUp = diamondOn and barstate.isconfirmed and dmUpSt and not dmUpSt[1] and dmArmUp
-bool dmDn = diamondOn and barstate.isconfirmed and dmDnSt and not dmDnSt[1] and dmArmDn
+// The colour-change trigger does NOT need the 'armed' state (the pair may hover around the 200 and never sit fully on one side), but it still disarms the pull-away trigger, so one move gives one diamond.
+// START OF THE MOVE: the 9 and the 20 turn the same colour (both green / both red) while they are AT the 200, so the diamond also marks the moment they begin to separate from the 200.
+// Colour of the 9 = green when the candle closes over it, red under it. Colour of the 20 = the ribbon colour. "At the 200" = the 200 lies inside the range of the candle, the 9 and the 20, widened by the tolerance below.
+dm200Tol = input.float(0.5, "Diamond: how close the 200 must be when the 9 / 20 change colour (x ATR)", minval=0.0, step=0.1, group="Diamond", tooltip="The diamond also fires when the 9 and the 20 turn the same colour while the 200 EMA lies inside the range of the candle, the 9 and the 20, widened by this many ATRs on each side. 0 = the range must touch the 200. Higher = fires more easily at the 200.")
+bool dmBothGrn = close > ema9 and ma_ha_c > ma_ha_o
+bool dmBothRed = close < ema9 and ma_ha_c < ma_ha_o
+bool dmAt200 = ema200 >= math.min(low, dmLo) - dm200Tol * atrVal and ema200 <= math.max(high, dmHi) + dm200Tol * atrVal
+bool dmFlipUp = dmBothGrn and not dmBothGrn[1] and dmAt200
+bool dmFlipDn = dmBothRed and not dmBothRed[1] and dmAt200
+bool dmUp = diamondOn and barstate.isconfirmed and ((dmUpSt and not dmUpSt[1] and dmArmUp) or dmFlipUp)
+bool dmDn = diamondOn and barstate.isconfirmed and ((dmDnSt and not dmDnSt[1] and dmArmDn) or dmFlipDn)
 dmArmUp := dmUp ? false : (dmHi < ema200 ? true : dmArmUp)
 dmArmDn := dmDn ? false : (dmLo > ema200 ? true : dmArmDn)
 if dmUp
     label.new(bar_index, pbLowEdge - 4.0 * atrVal, "◆", style=label.style_label_center, color=color.new(color.white, 100), textcolor=pbUpCol, size=size.huge)
 if dmDn
     label.new(bar_index, pbHighEdge + 4.0 * atrVal, "◆", style=label.style_label_center, color=color.new(color.white, 100), textcolor=pbDnCol, size=size.huge)
-alertcondition(dmUp, title="DIAMOND UP (9 / 20 mouth open and pulling away above the 200)", message="Diamond UP on {{ticker}} {{interval}} @ {{close}}: the 9 and 20 opened up and pulled away above the 200")
-alertcondition(dmDn, title="DIAMOND DOWN (9 / 20 mouth open and pulling away below the 200)", message="Diamond DOWN on {{ticker}} {{interval}} @ {{close}}: the 9 and 20 opened up and pulled away below the 200")
-
-// ===== DIAMOND AT THE 200: the 9 and the 20 CHANGE COLOUR (turn the same colour) while they are AT the 200. Closed candles only. =====
-// Colour of the 9 = green when the candle closes over it, red under it. Colour of the 20 = the ribbon colour (green / red).
-// "Colour change" = the 9 and the 20 were NOT both the same colour on the candle before, and now both are green (green diamond) or both are red (red diamond).
-// "At the 200" = the 200 sits inside the span of the candle, the 9 and the 20 (stretched by the tolerance below), so price and the pair are on the 200 when it flips.
-// Same look as the other diamonds (4.0 ATR past the candle / ribbon). It has its own on / off switch below, separate from the first diamond.
-dm200Tol = input.float(0.5, "Diamond at the 200: how close the 200 must be (x ATR)", minval=0.0, step=0.1, group="Diamond", tooltip="The 200 EMA must lie inside the range of the candle, the 9 and the 20, widened by this many ATRs on each side. 0 = the range must actually touch the 200. Higher = more diamonds, lower = only exact touches.")
-dm200On = input.bool(true, "Diamond at the 200 (9 / 20 change colour while at the 200)", group="Diamond")
-float dm200Lo = math.min(low, dmLo) - dm200Tol * atrVal
-float dm200Hi = math.max(high, dmHi) + dm200Tol * atrVal
-bool dm200At = ema200 >= dm200Lo and ema200 <= dm200Hi
-bool dmBothGrn = close > ema9 and ma_ha_c > ma_ha_o
-bool dmBothRed = close < ema9 and ma_ha_c < ma_ha_o
-bool dm200Up = dm200On and barstate.isconfirmed and dmBothGrn and not dmBothGrn[1] and dm200At
-bool dm200Dn = dm200On and barstate.isconfirmed and dmBothRed and not dmBothRed[1] and dm200At
-if dm200Up
-    label.new(bar_index, pbLowEdge - 4.0 * atrVal, "◆", style=label.style_label_center, color=color.new(color.white, 100), textcolor=pbUpCol, size=size.huge)
-if dm200Dn
-    label.new(bar_index, pbHighEdge + 4.0 * atrVal, "◆", style=label.style_label_center, color=color.new(color.white, 100), textcolor=pbDnCol, size=size.huge)
-alertcondition(dm200Up, title="DIAMOND AT 200 UP (9 / 20 turned green at the 200)", message="Diamond at the 200 UP on {{ticker}} {{interval}} @ {{close}}: the 9 and 20 both turned green while at the 200 EMA")
-alertcondition(dm200Dn, title="DIAMOND AT 200 DOWN (9 / 20 turned red at the 200)", message="Diamond at the 200 DOWN on {{ticker}} {{interval}} @ {{close}}: the 9 and 20 both turned red while at the 200 EMA")
+alertcondition(dmUp, title="DIAMOND UP (9 / 20 turn green at the 200, or open up and pull away above it)", message="Diamond UP on {{ticker}} {{interval}} @ {{close}}: the 9 and 20 turned green at the 200, or opened up and pulled away above it")
+alertcondition(dmDn, title="DIAMOND DOWN (9 / 20 turn red at the 200, or open up and pull away below it)", message="Diamond DOWN on {{ticker}} {{interval}} @ {{close}}: the 9 and 20 turned red at the 200, or opened up and pulled away below it")
