@@ -189,7 +189,7 @@ dotSizeIn = input.string("huge", "Dot size", options=["tiny", "small", "normal",
 dotGap = input.float(0.7, "Dot distance from the candle (x ATR)", minval=0.0, step=0.1, group="Reversal Dots", tooltip="How far past the lowest low / highest high the dot sits, so it never touches the candle. 0 = right on the wick.")
 dotSize = dotSizeIn == "tiny" ? size.tiny : dotSizeIn == "small" ? size.small : dotSizeIn == "large" ? size.large : dotSizeIn == "huge" ? size.huge : size.normal
 showOldDots = input.bool(true, "Show the single / double dots", group="Triangles")
-with200 = input.bool(false, "Pullback triangles only with EMA confluence (the 9, the 20 and the 200 all the same colour)", group="Triangles", tooltip="ON: a GREEN triangle only shows when the 9, the 20 and the 200 are all green on that candle (candle closes over the 9 and over the 200, ribbon green). A RED triangle only shows when all three are red. The three lines are judged together, as the colours you see on the chart. OFF (default): only the 9 and the 20 decide, so a triangle also prints when price is below the 200.")
+with200 = input.bool(true, "Pullback triangles only with EMA confluence (the 9, the 20 and the 200 all the same colour)", group="Triangles", tooltip="ON (default): a GREEN triangle only shows when the 9, the 20 and the 200 are all green on that candle (candle closes over the 9 and over the 200, ribbon green). A RED triangle only shows when all three are red. The three lines are judged together, as the colours you see on the chart. Turn OFF to see every pullback triangle.")
 pbUpCol = input.color(#00ff55, "Pullback triangle: up", group="Triangles")
 pbDnCol = input.color(#ff2d2d, "Pullback triangle: down", group="Triangles")
 // ===== TRUE REVERSAL POINTS: where the 9 EMA and the 20 are the widest apart =====
@@ -309,22 +309,19 @@ f_rev() =>
     _rrB := _rUp or _rDn ? bar_index : _rrB
     _rn = _rr != 0 ? bar_index - _rrB : 0
     _rrOut = _rr * (1 + (_rn <= revCountMax ? _rn : 0))
-    // PULLBACK TRIANGLE (also the 1-dot alert): the candle CROSSES the 9 and CLOSES on the other side, with the 20 (ribbon) the same colour.
-    // Green: the candle reaches down to the 9 (low <= 9) or the last candle closed under it, and this green candle closes OVER the 9, with a green 20.
-    // Red is the mirror. The 200 filter (input above) is optional. One triangle per cross: the next one waits until a candle is fully clear of the 9 again.
+    // PULLBACK TRIANGLE: armed by the 1-dot (pullback dot) trigger. Green dot arms a green triangle, red dot arms a red triangle.
+    // After the dot, the first closed candle that HITS the 9 (its range reaches the 9, or the candle before closed on the other side of it) and CLOSES on the other side fires the triangle:
+    // green = closes over the 9, red = closes under the 9. One triangle per dot. A new low (green) / high (red) beyond the dot's extreme, or the opposite dot, cancels it. The 200 filter (input above) still applies.
     _e200f = ta.ema(close, emaSlowLen)
     _ok200U = not with200 or na(_e200f) or close > _e200f
     _ok200D = not with200 or na(_e200f) or close < _e200f
-    [_ribO, _ribC] = f_haRib()
-    _ribUp = _ribC > _ribO
-    _ribDn = _ribC < _ribO
-    var bool _pBlkU = false
-    var bool _pBlkD = false
-    _pbUpF = barstate.isconfirmed and _ribUp and _ok200U and not _pBlkU and close > open and close > _t9 and (low <= _t9 or close[1] < _t9[1])
-    _pbDnF = barstate.isconfirmed and _ribDn and _ok200D and not _pBlkD and close < open and close < _t9 and (high >= _t9 or close[1] > _t9[1])
+    var bool _tArmU = false
+    var bool _tArmD = false
+    _pbUpF = barstate.isconfirmed and _tArmU and _ok200U and close > _t9 and (low <= _t9 or close[1] < _t9[1])
+    _pbDnF = barstate.isconfirmed and _tArmD and _ok200D and close < _t9 and (high >= _t9 or close[1] > _t9[1])
+    _tArmU := _pbUpF or _cDn or low < _pX ? false : (_cUp ? true : _tArmU)
+    _tArmD := _pbDnF or _cUp or high > _pX ? false : (_cDn ? true : _tArmD)
     _pbFire = _pbUpF or _pbDnF
-    _pBlkU := _pbUpF ? true : (low > _t9 ? false : _pBlkU)
-    _pBlkD := _pbDnF ? true : (high < _t9 ? false : _pBlkD)
     var int _pb = 0
     var int _pbB = na
     _pb := _pbUpF ? 1 : _pbDnF ? -1 : _pb
