@@ -309,18 +309,17 @@ f_rev() =>
     _rrB := _rUp or _rDn ? bar_index : _rrB
     _rn = _rr != 0 ? bar_index - _rrB : 0
     _rrOut = _rr * (1 + (_rn <= revCountMax ? _rn : 0))
-    // PULLBACK TRIANGLE: armed by the 1-dot (pullback dot) trigger. Green dot arms a green triangle, red dot arms a red triangle.
-    // After the dot, the first closed candle that HITS the 9 (its range reaches the 9, or the candle before closed on the other side of it) and CLOSES on the other side fires the triangle:
-    // green = closes over the 9, red = closes under the 9. One triangle per dot. A new low (green) / high (red) beyond the dot's extreme, or the opposite dot, cancels it. The 200 filter (input above) still applies.
+    // PULLBACK TRIANGLE: armed by the 1-dot (pullback dot), green OR red. The dot colour does NOT decide the triangle colour, the cross of the 9 does.
+    // After any 1-dot, the first closed candle that HITS the 9 (its range reaches the 9, or the candle before closed on the other side of it) and CLOSES on the other side fires the triangle:
+    // GREEN triangle = a candle coming from under the 9 closes OVER it. RED triangle = a candle coming from over the 9 closes UNDER it. One triangle per dot.
+    // The 200 filter (input above) still applies: with it ON, a green triangle needs the close over the 200 and a red triangle needs the close under the 200.
     _e200f = ta.ema(close, emaSlowLen)
     _ok200U = not with200 or na(_e200f) or close > _e200f
     _ok200D = not with200 or na(_e200f) or close < _e200f
-    var bool _tArmU = false
-    var bool _tArmD = false
-    _pbUpF = barstate.isconfirmed and _tArmU and _ok200U and close > _t9 and (low <= _t9 or close[1] < _t9[1])
-    _pbDnF = barstate.isconfirmed and _tArmD and _ok200D and close < _t9 and (high >= _t9 or close[1] > _t9[1])
-    _tArmU := _pbUpF or _cDn or low < _pX ? false : (_cUp ? true : _tArmU)
-    _tArmD := _pbDnF or _cUp or high > _pX ? false : (_cDn ? true : _tArmD)
+    var bool _tArm = false
+    _pbUpF = barstate.isconfirmed and _tArm and _ok200U and close > _t9 and (low <= _t9 or close[1] < _t9[1])
+    _pbDnF = barstate.isconfirmed and _tArm and _ok200D and close < _t9 and (high >= _t9 or close[1] > _t9[1])
+    _tArm := _cUp or _cDn ? true : (_pbUpF or _pbDnF ? false : _tArm)
     _pbFire = _pbUpF or _pbDnF
     var int _pb = 0
     var int _pbB = na
