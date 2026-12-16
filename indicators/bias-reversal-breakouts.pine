@@ -272,7 +272,6 @@ f_rev() =>
     // If price makes a new low / high first, the old dot is stale and a newer first dot takes over.
     var int _pDir = 0
     var float _pX = na
-    var int _pBar = na
     var int _pTrig = na
     var int _rB = na
     _m20 = f_ma_v(close)
@@ -283,13 +282,10 @@ f_rev() =>
     if _cUp or _cDn
         _pDir := _cUp ? 1 : -1
         _pX := _inst ? (_cUp ? _bLo : _tHi) : (_cUp ? _loX : _hiX)
-        _pBar := _inst ? (_cUp ? _bBar : _tBar) : (_cUp ? _loBar : _hiBar)
         _pTrig := bar_index
         _rB := na
     _rUp = barstate.isconfirmed and _pDir == 1 and close > _m20
     _rDn = barstate.isconfirmed and _pDir == -1 and close < _m20
-    _rX = _pX
-    _rBar = _pBar
     if _rUp or _rDn
         _pDir := 0
         _rB := bar_index
@@ -350,11 +346,11 @@ f_rev() =>
     _pn = _pb != 0 ? bar_index - _pbB : 0
     // encoded as direction x (1 + candles since the pullback triangle fired)
     _pbOut = _pb * (1 + (_pn <= revCountMax ? _pn : 0))
-    [_cUp, _cDn, _inst ? (_cUp ? _bBar : _tBar) : (_cUp ? _loBar : _hiBar), _inst ? (_cUp ? _bLo : _tHi) : (_cUp ? _loX : _hiX), _last * _mag, _rUp, _rDn, _rBar, _rX, _pbOut, _rrOut, _pbUpF, _pbDnF]
+    [_cUp, _cDn, _inst ? (_cUp ? _bBar : _tBar) : (_cUp ? _loBar : _hiBar), _inst ? (_cUp ? _bLo : _tHi) : (_cUp ? _loX : _hiX), _last * _mag, _rUp, _rDn, _pbOut, _rrOut, _pbUpF, _pbDnF]
 f_revS() =>
-    [_, _, _, _, _l, _, _, _, _, _p, _r, _, _] = f_rev()
+    [_, _, _, _, _l, _, _, _p, _r, _, _] = f_rev()
     [_l, _p, _r]
-[dotCUp, dotCDn, dotCBar, dotCX, _, dotRUp, dotRDn, dotRBar, dotRX, _, _, pbUpF, pbDnF] = f_rev()
+[dotCUp, dotCDn, dotCBar, dotCX, _, dotRUp, dotRDn, _, _, pbUpF, pbDnF] = f_rev()
 [rv2, pb2, rr2] = request.security(syminfo.tickerid, "2", f_revS(), lookahead = barmerge.lookahead_off)
 [rv5, pb5, rr5] = request.security(syminfo.tickerid, "5", f_revS(), lookahead = barmerge.lookahead_off)
 [rv15, pb15, rr15] = request.security(syminfo.tickerid, "15", f_revS(), lookahead = barmerge.lookahead_off)
@@ -695,8 +691,6 @@ f_tblRow(tb, row, tf, brib, b200, xd, bs, gp, pbk, rrk) =>
     _bs = nz(bs)
     _bm = math.abs(_bs)
     _bcode = _bm % 10
-    _bn = math.floor(_bm / 10)
-    _lit = _bcode == 2 or _bcode == 3
     _star = _bcode == 3 or _bcode == 4
     _ctxt = _star ? "●●" : "●"
     _pbv = nz(pbk)
@@ -807,8 +801,14 @@ bool dmBothRed = close < ema9 and ma_ha_c < ma_ha_o
 bool dmAt200 = ema200 >= math.min(low, dmLo) - dm200Tol * atrVal and ema200 <= math.max(high, dmHi) + dm200Tol * atrVal
 bool dmFlipUp = dmBothGrn and not dmBothGrn[1] and dmAt200
 bool dmFlipDn = dmBothRed and not dmBothRed[1] and dmAt200
-bool dmUp = diamondOn and barstate.isconfirmed and ((dmUpSt and not dmUpSt[1] and dmArmUp) or dmFlipUp)
-bool dmDn = diamondOn and barstate.isconfirmed and ((dmDnSt and not dmDnSt[1] and dmArmDn) or dmFlipDn)
+// ONE diamond per colour change: after a green diamond, the next green diamond is blocked until the 9 and the 20 have been BOTH RED (the opposite colour) at least once.
+// Same for red: after a red diamond, the next red one waits until the 9 and the 20 have been BOTH GREEN. Choppy same-colour flips at the 200 give only the first diamond.
+var bool dmGrnOk = true
+var bool dmRedOk = true
+bool dmUp = diamondOn and barstate.isconfirmed and dmGrnOk and ((dmUpSt and not dmUpSt[1] and dmArmUp) or dmFlipUp)
+bool dmDn = diamondOn and barstate.isconfirmed and dmRedOk and ((dmDnSt and not dmDnSt[1] and dmArmDn) or dmFlipDn)
+dmGrnOk := dmUp ? false : (dmBothRed ? true : dmGrnOk)
+dmRedOk := dmDn ? false : (dmBothGrn ? true : dmRedOk)
 dmArmUp := dmUp ? false : (dmHi < ema200 ? true : dmArmUp)
 dmArmDn := dmDn ? false : (dmLo > ema200 ? true : dmArmDn)
 if dmUp
