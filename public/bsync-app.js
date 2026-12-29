@@ -55,6 +55,8 @@
     resetMessage: document.getElementById('resetMessage')
   };
 
+  const ribbon = id => document.getElementById('reaRibbon' + id);
+  const ribbonTokenBox = ribbon('TokenBox');
   const storedToken = localStorage.getItem('brokerssync_token');
   if (storedToken) el.jwtToken.value = storedToken;
 
@@ -113,6 +115,8 @@
   }
 
   function showLogin() {
+    clearRibbonSecret();
+    ribbon('Panel').style.display = 'none';
     el.loginView.style.display = '';
     el.dashboardView.style.display = 'none';
     el.logoutBtn.style.display = 'none';
@@ -856,8 +860,91 @@
     }
   }
 
+  // Separate paper-only strategy panel. Keep tokens entirely out of
+  // localStorage, broker-account flows, the copy-trade feed and HTML strings.
+  function clearRibbonSecret() {
+    ribbon('Token').value = '';
+    ribbonTokenBox.style.display = 'none';
+  }
+  function ribbonMessage(text, failed = false) {
+    ribbon('Message').textContent = text;
+    ribbon('Message').className = 'message ' + (failed ? 'error' : 'success');
+  }
+  async function loadRibbon() {
+    const session = el.jwtToken.value;
+    try {
+      const d = await api('GET', '/api/rea-ribbon/status');
+      if (!session || session !== el.jwtToken.value) return;
+      ribbon('Panel').style.display = '';
+      const s = d.state;
+      const last = s.lastBarCloseMs ? new Date(s.lastBarCloseMs).toLocaleString() : 'none yet';
+      const active = s.position ? (s.position.side === 1 ? 'LONG' : 'SHORT') +
+        ' @ ' + s.position.entry + ' | SL ' + s.position.stop + ' | TP ' + s.position.target :
+        s.pending ? (s.pending.side === 1 ? 'LONG' : 'SHORT') + ' queued for next candle' : 'Flat';
+      ribbon('Status').style.whiteSpace = 'pre-line';
+      ribbon('Status').textContent = d.health.replace(/_/g, ' ') +
+        ' | Last completed candle: ' + last + '\n' +
+        'Paper position: ' + active + '\n' +
+        'Bars ' + s.bars + ' | Signals ' + s.signals + ' | Closed ' + s.closed +
+        ' | Gross R ' + s.grossR.toFixed(2) + ' | Wins ' + s.wins +
+        ' | Losses ' + s.losses + ' | Unresolved ' + s.unresolved +
+        ' | Gaps ' + s.gaps;
+    } catch (error) {
+      if (session !== el.jwtToken.value) return;
+      // Non-admin users never get this configuration panel.
+      if (/admin access|persisted owner/i.test(error.message)) ribbon('Panel').style.display = 'none';
+      else { ribbon('Panel').style.display = ''; ribbon('Status').textContent = error.message; }
+    }
+  }
+  function requireHttpsRibbon() {
+    if (location.protocol !== 'https:') throw new Error('Open BrokersSync over HTTPS before configuring a paper feed.');
+  }
+  async function copyRibbon(text, message) {
+    requireHttpsRibbon();
+    if (!text) throw new Error('Create a paper feed first.');
+    await navigator.clipboard.writeText(text);
+    ribbonMessage(message);
+  }
+  function ribbonAction(id, fn) {
+    ribbon(id).addEventListener('click', async () => {
+      const button = ribbon(id);
+      button.disabled = true;
+      try { await fn(); }
+      catch (error) { ribbonMessage(error.message, true); }
+      finally { button.disabled = false; }
+    });
+  }
+  ribbonAction('Start', async () => {
+    requireHttpsRibbon();
+    if (!window.confirm('Create or replace your PAPER feed token? An old alert token will stop working. No broker orders will be sent.')) return;
+    const session = el.jwtToken.value;
+    const data = await api('POST', '/api/rea-ribbon/start', {});
+    if (!session || session !== el.jwtToken.value) return;
+    ribbon('Token').value = data.paperToken;
+    ribbonTokenBox.style.display = '';
+    ribbonMessage('Paper token created. Copy it now, then configure the companion alert.');
+    await loadRibbon();
+  });
+  ribbonAction('Pause', async () => {
+    requireHttpsRibbon();
+    await api('POST', '/api/rea-ribbon/pause', {});
+    clearRibbonSecret();
+    ribbonMessage('Paper feed paused. Pending entries cancelled; any open simulation is unresolved. History retained.');
+    await loadRibbon();
+  });
+  ribbonAction('CopyToken', () => copyRibbon(ribbon('Token').value, 'Paper token copied.'));
+  ribbonAction('CopyUrl', () => copyRibbon(location.origin + '/api/rea-ribbon/bar', 'Paper webhook URL copied.'));
+  ribbonAction('CopyPine', async () => {
+    requireHttpsRibbon();
+    const res = await fetch('/rea-ribbon.pine', { cache: 'no-store' });
+    if (!res.ok) throw new Error('Pine companion unavailable.');
+    const script = await res.text();
+    if (!script.startsWith('//@version=6')) throw new Error('Invalid Pine companion response.');
+    await copyRibbon(script, 'Pine companion copied.');
+  });
+
   async function refresh() {
-    await Promise.all([loadAccounts(), loadRelationships(), loadFeed()]);
+    await Promise.all([loadAccounts(), loadRelationships(), loadFeed(), loadRibbon()]);
     el.refreshStatus.textContent = 'Last updated ' + new Date().toLocaleTimeString();
   }
 

@@ -1,0 +1,52 @@
+//@version=6
+strategy("REA BrokersSync 9/20 Ribbon - Paper Feed v1",
+     overlay=true, pyramiding=0,
+     default_qty_type=strategy.fixed, default_qty_value=1,
+     process_orders_on_close=false, calc_on_every_tick=false,
+     slippage=1)
+
+// Match the default v60.9 chart ribbon event; no other entry signal.
+fast = ta.ema(close, 9)
+slow = ta.ema(close, 20)
+atr = ta.atr(14)
+side = na(fast) or na(slow) ? 0 : fast > slow ? 1 : fast < slow ? -1 : 0
+
+var int lastSide = 0
+bool greenArrow = barstate.isconfirmed and side == 1 and lastSide == -1
+bool redArrow = barstate.isconfirmed and side == -1 and lastSide == 1
+if barstate.isconfirmed and side != 0
+    lastSide := side
+
+bool fiveMinute = timeframe.isminutes and timeframe.multiplier == 5 and chart.is_standard and syminfo.prefix == "OANDA" and syminfo.ticker == "XAUUSD"
+bool ready = fiveMinute and barstate.isconfirmed and
+     strategy.position_size == 0 and not na(atr) and atr > 0
+
+// Freeze 1 ATR on the signal bar. Relative ticks reference the simulated
+// actual fill, rather than assuming the signal's closing price is the fill.
+if ready and (greenArrow or redArrow)
+    int riskTicks = int(math.max(1, math.ceil(atr / syminfo.mintick)))
+    if greenArrow
+        strategy.entry("Long", strategy.long)
+        strategy.exit("Long bracket", "Long",
+             loss=riskTicks, profit=riskTicks * 2)
+    else
+        strategy.entry("Short", strategy.short)
+        strategy.exit("Short bracket", "Short",
+             loss=riskTicks, profit=riskTicks * 2)
+
+plot(fast, "EMA 9", display=display.none)
+plot(slow, "EMA 20", display=display.none)
+
+// Paste ONLY your revocable paper-feed token from BrokersSync, never a
+// broker password, broker API key, JWT or copy-trade webhook token.
+paperToken = input.string("", "BrokersSync paper feed token")
+int arrow = greenArrow ? 1 : redArrow ? -1 : 0
+if fiveMinute and barstate.isrealtime and barstate.isconfirmed and str.length(paperToken) == 64 and not na(atr) and atr > 0
+    string payload = '{"version":"REA_RIBBON_V1","paperToken":"' + paperToken + '","symbol":"OANDA:XAUUSD","minutes":5,"confirmed":true,"side":' + str.tostring(arrow) +
+         ',"barCloseMs":' + str.tostring(time_close) + ',"open":' + str.tostring(open, format.mintick) +
+         ',"high":' + str.tostring(high, format.mintick) + ',"low":' + str.tostring(low, format.mintick) +
+         ',"close":' + str.tostring(close, format.mintick) + ',"atr14":' + str.tostring(atr, "#.###############") +
+         ',"tickSize":' + str.tostring(syminfo.mintick, "#.###############") + '}'
+    alert(payload, alert.freq_once_per_bar_close)
+// TradingView alert: alert() function calls ONLY.
+// The bot records delayed bar-based simulated fills, not real orders.

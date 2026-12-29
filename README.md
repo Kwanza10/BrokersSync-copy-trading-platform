@@ -27,3 +27,6 @@ This folder is intentionally created as the enterprise branch for the platform b
 
 ## Startup behavior
 The server automatically finds the next available free port when port 3000 is already occupied, which prevents startup failures in local development and multi-service environments.
+
+## REA paper reversal strategy
+See [REA 9/20 ribbon setup and test scope](docs/REA_RIBBON_PAPER.md). This feature is isolated from broker execution.

@@ -354,6 +354,34 @@
     </section>
   </div>
 
+  <section class="panel" id="reaRibbonPanel" style="display:none;">
+    <h2>REA 9/20 Reversal &mdash; Paper Strategy</h2>
+    <p style="font-size:13px;color:var(--muted);">OANDA Gold &middot; 5m &middot; confirmed ribbon flip &middot; 1 ATR stop / 2 ATR target. Simulated chart prices, not TradeLocker orders. All results are gross before costs.</p>
+    <div id="reaRibbonStatus" class="empty-state">Checking paper feed...</div>
+    <div class="risk-controls" style="margin-top:10px;">
+      <button type="button" id="reaRibbonStart">Create / replace paper feed</button>
+      <button type="button" class="secondary" id="reaRibbonPause">Pause feed</button>
+      <button type="button" class="secondary" id="reaRibbonCopyPine">Copy Pine companion</button>
+      <button type="button" class="secondary" id="reaRibbonCopyUrl">Copy webhook URL</button>
+    </div>
+    <div class="field" id="reaRibbonTokenBox" style="display:none;margin-top:12px;">
+      <label for="reaRibbonToken">One-time paper feed token (not a broker credential)</label>
+      <input id="reaRibbonToken" type="password" readonly autocomplete="off" />
+      <button type="button" id="reaRibbonCopyToken" class="small secondary" style="margin-top:8px;">Copy paper token</button>
+    </div>
+    <div id="reaRibbonMessage" class="message" role="status"></div>
+    <details style="margin-top:12px;font-size:13px;">
+      <summary>TradingView setup</summary>
+      <ol>
+        <li>Create a paper feed and copy its token. Copy the Pine companion into Pine Editor as a new script. Keep your existing indicator.</li>
+        <li>On the standard OANDA:XAUUSD 5-minute chart, add the companion and paste the token into its paper feed input.</li>
+        <li>Create one alert for the companion using <strong>alert() function calls only</strong>. Enable webhooks and paste the copied HTTPS webhook URL.</li>
+        <li>Confirm a new completed candle appears here. Do not send alerts to the existing copy-trading webhook.</li>
+      </ol>
+      <p>TradingView webhook access and two-factor authentication are required. No broker login or order routing is involved. A missing bar cancels a pending entry or marks an open paper position unresolved; it is not counted as a win or loss.</p>
+    </details>
+  </section>
+
   <section class="panel">
     <h2>Live Trade Feed</h2>
     <div id="feedContainer" class="empty-state">--</div>

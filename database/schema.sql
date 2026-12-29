@@ -249,3 +249,27 @@ CREATE TABLE IF NOT EXISTS bridge_commands (
 );
 
 CREATE INDEX IF NOT EXISTS idx_bridge_commands_follower_pending ON bridge_commands(follower_account_id, status);
+
+-- REA 9/20 ribbon: isolated paper-only stream and immutable bar/event ledger.
+-- No link to copy_trade_events, broker accounts or real execution queues.
+CREATE TABLE IF NOT EXISTS rea_ribbon_paper_streams (
+  user_id UUID PRIMARY KEY REFERENCES users(id),
+  token_hash CHAR(64) UNIQUE,
+  state JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS rea_ribbon_paper_bars (
+  user_id UUID NOT NULL REFERENCES rea_ribbon_paper_streams(user_id),
+  bar_close_ms BIGINT NOT NULL,
+  payload JSONB NOT NULL,
+  events JSONB NOT NULL,
+  received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, bar_close_ms)
+);
+
+CREATE TABLE IF NOT EXISTS rea_ribbon_paper_controls (
+  id BIGSERIAL PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES rea_ribbon_paper_streams(user_id),
+  events JSONB NOT NULL,
+  received_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
