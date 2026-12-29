@@ -140,6 +140,7 @@ app.use('/api/broker-accounts', brokerAccountRoutes);
 app.use('/api/copy-relationships', copyRelationshipRoutes);
 app.use('/api/symbol-mappings', symbolMappingRoutes);
 app.use('/api/webhook', webhookRoutes);
+app.use('/api/rea-ribbon', require('./routes/rea-ribbon'));
 app.use('/api/bridge', mtBridgeRoutes);
 app.use('/api/trade-feed', tradeFeedRoutes);
 app.use('/api/settings', settingsRoutes);
