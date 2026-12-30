@@ -2,9 +2,6 @@
 name: One-time HTTPS setup (Caddy reverse proxy)
 on:
   workflow_dispatch: {}
-  push:
-    branches: [rea/https-repair-v1]
-    paths: ['.github/workflows/setup-https.yml']
 permissions:
   contents: read
 concurrency:
@@ -12,7 +9,6 @@ concurrency:
   cancel-in-progress: false
 jobs:
   setup-https:
-    if: github.event_name == 'workflow_dispatch' || (github.ref == 'refs/heads/rea/https-repair-v1' && github.event.head_commit.message == 'Run approved guarded BrokersSync HTTPS repair (once)')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
