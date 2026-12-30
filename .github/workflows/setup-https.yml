@@ -1,39 +1,148 @@
+# Guarded repair of the existing BrokersSync VPS. Run only by explicit owner approval.
 name: One-time HTTPS setup (Caddy reverse proxy)
 on:
   workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: brokerssync-https-setup
+  cancel-in-progress: false
 jobs:
   setup-https:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - name: Install and configure Caddy on the VPS
-        uses: appleboy/ssh-action@master
+      - name: Validate VPS and repair only dedicated BrokersSync HTTPS service
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         with:
           host: ${{ secrets.PROD_VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
-          command_timeout: 10m
+          command_timeout: 12m
           script: |
-            set -e
-            if ! command -v caddy >/dev/null 2>&1; then
-              sudo apt update
-              sudo apt install -y debian-keyring debian-archive-keyring apt-transport-https curl
-              curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | sudo gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
-              curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | sudo tee /etc/apt/sources.list.d/caddy-stable.list
-              sudo apt update
-              sudo apt install -y caddy
+            bash -s <<'REA_REPAIR'
+            set -euo pipefail
+            fail() { echo "STOP: $*" >&2; exit 1; }
+            command -v curl >/dev/null || fail "curl unavailable"
+            command -v python3 >/dev/null || fail "python3 unavailable on VPS"
+            if command -v cloud-id >/dev/null; then
+              provider="$(cloud-id 2>/dev/null || true)"
+              case "$provider" in
+                aws|azure|gce|digitalocean|hetzner|linode|vultr|oracle|openstack|nocloud)
+                  printf 'Cloud identification: %s\n' "$provider" ;;
+                *) echo "Cloud provider not identified" ;;
+              esac
+            else
+              echo "Cloud provider not identified"
             fi
-            echo 'brokerssync.com, www.brokerssync.com {
+            curl -fsS --max-time 8 http://127.0.0.1:3000/health | python3 -c 'import json,sys; v=json.load(sys.stdin); assert v.get("status") == "ok" and v.get("service") == "enterprise-copy-trading-platform"' || fail "Existing BrokersSync service not confirmed on localhost:3000; no changes made"
+            echo "Verified existing BrokersSync backend (localhost:3000)"
+            sudo -n true || fail "Noninteractive sudo not available"
+            command -v ss >/dev/null || fail "Cannot inspect ports"
+            command -v systemctl >/dev/null || fail "Cannot inspect service manager"
+            listeners="$(sudo -n ss -H -ltnp '( sport = :80 or sport = :443 )')"
+            if [ -n "$listeners" ]; then
+              printf '%s\n' "$listeners" | awk 'index($0,"\"caddy\"")==0 {bad=1} END {exit bad}' || fail "Another listener owns HTTP/HTTPS ports; no changes made"
+            fi
+            cfg=/etc/caddy/Caddyfile
+            normalize() {
+              sudo -n awk '{sub(/#.*/, ""); gsub(/[[:space:]]/, ""); printf "%s", $0}' "$1"
+            }
+            check_config() {
+              if sudo -n test -e "$cfg"; then
+                sudo -n test ! -L "$cfg" || fail "Caddyfile is a symlink; review required"
+                case "$(normalize "$cfg")" in
+                  'brokerssync.com,www.brokerssync.com{reverse_proxylocalhost:3000}'|'brokerssync.com,www.brokerssync.com{reverse_proxy127.0.0.1:3000}'|'brokerssync.com{reverse_proxylocalhost:3000}'|'brokerssync.com{reverse_proxy127.0.0.1:3000}'|':80{root*/usr/share/caddyfile_server}')
+                    echo "Existing Caddyfile is a known single-site or stock configuration" ;;
+                  '') echo "Existing Caddyfile is empty" ;;
+                  *) fail "Caddyfile has additional or custom settings; preserve it and review manually" ;;
+                esac
+              fi
+            }
+            check_config
+            work="$(mktemp -d)"
+            backup=""
+            changed=0
+            success=0
+            cleanup() {
+              rc=$?
+              if [ "$changed" -eq 1 ] && [ "$success" -eq 0 ]; then
+                if [ -n "$backup" ]; then
+                  sudo -n cp -a "$backup" "$cfg" || true
+                  if sudo -n systemctl is-active --quiet caddy; then
+                    sudo -n systemctl reload caddy || true
+                  fi
+                  echo "Attempted rollback to preserved Caddyfile"
+                else
+                  sudo -n rm -f "$cfg" || true
+                  echo "Removed the newly created Caddyfile after failed activation"
+                fi
+              fi
+              rm -rf "$work"
+              exit "$rc"
+            }
+            trap cleanup EXIT
+            if ! command -v caddy >/dev/null; then
+              command -v apt-get >/dev/null || fail "Caddy missing; this OS is not supported by this repair"
+              # Prefer the already configured apt repositories; install the
+              # official stable Caddy repository only if no package is available.
+              sudo -n apt-get update
+              if ! apt-cache show caddy >/dev/null 2>&1; then
+                sudo -n apt-get install -y debian-keyring debian-archive-keyring apt-transport-https curl gnupg
+                key=/usr/share/keyrings/caddy-stable-archive-keyring.gpg
+                list=/etc/apt/sources.list.d/caddy-stable.list
+                if sudo -n test -e "$key" || sudo -n test -e "$list"; then
+                  fail "Existing incomplete Caddy repository configuration; review manually"
+                fi
+                curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/gpg.key > "$work/key.asc"
+                gpg --batch --yes --dearmor --output "$work/key.gpg" "$work/key.asc"
+                curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt > "$work/caddy.list"
+                sudo -n install -m 0644 "$work/key.gpg" "$key"
+                sudo -n install -m 0644 "$work/caddy.list" "$list"
+                sudo -n apt-get update
+              fi
+              sudo -n apt-get install -y caddy
+            fi
+            check_config
+            sudo -n systemctl cat caddy >/dev/null || fail "Expected Caddy systemd service unavailable"
+            sudo -n systemctl show caddy --property=ExecStart --value | grep -q -- '/etc/caddy/Caddyfile' || fail "Custom Caddy service; no configuration changes made"
+            cat > "$work/Caddyfile" <<'CADDY'
+            brokerssync.com, www.brokerssync.com {
                 reverse_proxy localhost:3000
-            }' | sudo tee /etc/caddy/Caddyfile
-            sudo systemctl enable caddy
-            sudo systemctl reload caddy || sudo systemctl restart caddy
-            sudo ufw allow 80/tcp || true
-            sudo ufw allow 443/tcp || true
-            echo '--- listening ports ---'
-            sudo ss -tlnp | grep -E ':80 |:443 ' || echo "NOTHING LISTENING ON 80/443"
-            echo '--- ufw status ---'
-            sudo ufw status
-            echo '--- caddy status ---'
-            sudo systemctl status caddy --no-pager -l | head -15
-            echo '--- caddy recent logs (cert issuance) ---'
-            sudo journalctl -u caddy --no-pager -n 60
+            }
+            CADDY
+            sudo -n caddy validate --config "$work/Caddyfile" --adapter caddyfile
+            if sudo -n test -e "$cfg"; then
+              backup="$cfg.brokerssync-backup.$(date -u +%Y%m%dT%H%M%S).$$"
+              sudo -n cp -a "$cfg" "$backup"
+              echo "Preserved prior Caddyfile in a timestamped backup"
+            fi
+            changed=1
+            sudo -n install -o root -g root -m 0644 "$work/Caddyfile" "$cfg"
+            if command -v ufw >/dev/null && sudo -n ufw status | grep -q '^Status: active'; then
+              sudo -n ufw allow 80/tcp
+              sudo -n ufw allow 443/tcp
+            fi
+            if sudo -n systemctl is-active --quiet caddy; then
+              sudo -n systemctl reload caddy
+            else
+              sudo -n systemctl start caddy
+            fi
+            sudo -n systemctl is-active --quiet caddy || fail "Caddy failed to activate"
+            sudo -n systemctl enable caddy
+            success=1
+            echo "Caddy active; checking public TLS separately. Node app and trade execution untouched."
+            REA_REPAIR
+      - name: Verify HTTPS from outside the VPS
+        shell: bash
+        run: |
+          set -euo pipefail
+          for n in {1..12}; do
+            if curl -fsS --max-time 10 https://brokerssync.com/health | python3 -c 'import json,sys; v=json.load(sys.stdin); assert v.get("status") == "ok" and v.get("service") == "enterprise-copy-trading-platform"' 2>/dev/null; then
+              echo "HTTPS VERIFIED: BrokersSync health endpoint responded with valid TLS."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "STOP: External HTTPS could not be verified. Check DNS, cloud firewall and certificate issuance; Caddy may have been configured."
+          exit 1
